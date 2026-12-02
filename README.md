@@ -228,6 +228,16 @@ an overlay stays, the crawl presses `Escape`. An overlay is an open `dialog`, an
 `dialog` or `alertdialog` or with `aria-modal="true"`, or a fixed layer of 90 % of the viewport
 that lies over a control outside it. Up to 3 overlays in a row are cleared.
 
+A fixed layer that is or holds `main` or `[role="main"]` is an app shell, never an overlay. A control
+inside `[inert]` or `[aria-hidden="true"]` counts as under no layer. An app with no `main` names its
+shell in `qa.paths.shell`, a CSS selector. A matching element and its ancestors are never an
+overlay. The key has no default.
+
+```toml
+[qa.paths]
+shell = "#app-shell"
+```
+
 A dismiss is no path step. Each one goes to `dismissals` in `targets.<leg>.json` with the page, the
 press, the overlay and `cleared`. A dismiss that leaves an overlay goes to stderr. A press that moves
 the app to another pathname is logged as failed, and the crawl opens the page again and reads it as
@@ -301,6 +311,114 @@ A PGlite world (`[db] driver = "pglite"`) needs no `connect`. Without the http m
 api` and each fork group serve the app on a plain `node:http` server. The app then serves its own
 `POST /__qa/session {persona}` route: it finds the user of identity `qa:<persona>`, sets the session
 cookie and answers `{ userId }`.
+
+## Project extensions
+
+A project adds its own QA subcommands, targets, check rules and device kinds in a project file. The
+library uses the same hooks for its built-in `qa-device` and `qa-intake` extensions.
+
+### The `qa/` folder
+
+| Path | Holds |
+|---|---|
+| `qa.toml` | Config, with `qa.app` and `qa.extensions`. A framework project uses its config section `qa`. |
+| `qa/app.mts` | `qaApp`, the world hooks. |
+| `**/*.world.mts` | Personas and facts, beside the feature they serve. |
+| `qa/extensions/<name>.mts` | One `qaExtension`. |
+| `qa/delivery.json`, `qa/mounts.json` | State delivery and mounts. |
+
+The agent rules and skills of a project stay in the project's own harness manifest.
+
+### Config
+
+| Key | Value | Default |
+|---|---|---|
+| `qa.extensions` | A list of modules. An entry that starts with `./` or `../` is a file under the project root. Any other entry is a package of any scope in the project's `node_modules`. | `[]` |
+| `qa.paths.shell` | A CSS selector of the app shell, which the crawl never takes for an overlay (see "Overlays and the crawl reader"). | none |
+
+```toml
+[qa]
+extensions = ["./qa/extensions/hello.mts", "@acme/qa-tools"]
+```
+
+An entry that resolves outside the project root, does not load, or exports no `qaExtension` stops
+`lw-qa` with `qa.extension`. The message names the entry and the file. The built-in extensions load
+first, then each `[qa-<x>]` section as `@launchwrighthq/qa-<x>`, then `qa.extensions` in list order.
+The `lw-qa` bin registers `tsx` first, so an entry can be a `.mts` file. `lw qa` of the framework
+registers it too. A caller that embeds `qaCommand` registers a TypeScript loader itself.
+An extension file must be an ES module (`.mts`, `.mjs`, or `.ts` in a package with
+`"type": "module"`), because a CommonJS load gets a second copy of the device registry.
+
+### Hooks
+
+Each module exports `qaExtension`, of the type `QaExtension` from `@launchwrighthq/qa`:
+
+| Hook | Gives | Runs in |
+|---|---|---|
+| `name` | The extension name, for example `qa-hello`. | Every clash message. |
+| `subcommands` | `lw-qa <sub>` subcommands by name. Each value loads a `QaSubcommand` (`name`, `summary`, `run(args, opts)`) on first use. | `lw-qa <sub>` and `lw-qa --help`. |
+| `targets(config, root, env)` | `qa.target` drivers by name, for the `target` of a leg. | Each `lw-qa` subcommand, before it runs. |
+| `checks()` | Check rules. A rule `run`s on `{ root, config, world, scan }` and gives findings with `file`, `line` and `message`. | `lw-qa check`. |
+| `reportChecks()` | Report rules. A rule `run`s on `{ file, sections, ledger }` and gives problems with `message` and an optional `row` and `leg`. | `lw-qa report check`. |
+| `deviceKinds` | Device kinds by name. The loader registers each one with the extension name as its source. | `lw-qa device` and each device leg. |
+
+A rule name has the prefix of its extension: the name without `qa-`, then `:`. The extension
+`qa-device` names a rule `device:no-raw-adb`. A name without the prefix stops `lw-qa` with
+`qa.extension`. A finding of an extension rule prints with the rule name, and fails the check as a
+built-in finding does. A rule that throws fails the check with `qa.check.rule`, and the message
+names the rule.
+
+### Clashes
+
+A core subcommand name is reserved. When two sources give one subcommand, target, device kind or
+rule name, `lw-qa` stops with `qa.extension.clash`. The message names the name and both sources:
+
+```text
+qa-a and qa-b both give the subcommand hello. Rename it in one of them.
+```
+
+A core subcommand has the source `core`, and a built-in device kind the source `qa-device`. A
+direct `registerDeviceKind` call from `@launchwrighthq/qa/device` still adds or replaces a kind with
+no clash check. The bin runs the compiled build, so that call writes the registry that the bin reads.
+
+### Example
+
+`qa/extensions/hello.mts` adds `lw-qa hello`, a device kind and a check rule:
+
+```ts
+import type { QaExtension } from '@launchwrighthq/qa';
+
+export const qaExtension: QaExtension = {
+  name: 'qa-hello',
+  subcommands: {
+    hello: async () => ({
+      name: 'hello',
+      summary: 'prints a greeting',
+      run: async (args, opts) => {
+        opts.out(['hello', ...args].join(' '));
+        return 0;
+      },
+    }),
+  },
+  deviceKinds: { 'hello-tv': { access: 'adb', target: 'android-adb' } },
+  checks: () => [
+    {
+      name: 'hello:has-persona',
+      run: ({ world }) => (world.personas.length > 0 ? [] : [{ file: 'qa', line: 0, message: 'the QA world has no persona.' }]),
+    },
+  ],
+};
+```
+
+```bash
+lw-qa hello world   # prints: hello world
+lw-qa device list   # lists a device of qa.device.devices whose kind is hello-tv
+lw-qa check         # a finding prints as: hello:has-persona qa:0 the QA world has no persona.
+```
+
+In a framework project, the framework module `@launchwrighthq/qa` re-exports the library. An
+extension imports `@launchwrighthq/qa` and `@launchwrighthq/qa/device` there too, so `lw qa` and the
+extension share one copy of each registry.
 
 ## Agent assets
 

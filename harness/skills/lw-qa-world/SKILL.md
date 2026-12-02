@@ -11,6 +11,8 @@ A QA pass reaches a state by being a different user or by changing the data, nev
 component that it is under test. This skill adds the personas, facts and mounts that make each
 state reachable. The rule `qa-testability` lists the rules, and `lw-qa check` enforces them.
 
+The section "Project extensions" of the library README gives the `qa/` folder layout and `qa.extensions`.
+
 ## 1. Add a world file
 
 A feature with a visible state has `<feature>.world.mts` beside its `.feature.mts`, or in a
