@@ -1254,29 +1254,6 @@ function reachFrom(edges, root) {
   }
   return distance;
 }
-function objectVocabulary(sf) {
-  const found = /* @__PURE__ */ new Map();
-  const visit = (node) => {
-    if (import_typescript2.default.isVariableDeclaration(node) && import_typescript2.default.isIdentifier(node.name)) {
-      let initializer = node.initializer;
-      while (initializer && (import_typescript2.default.isAsExpression(initializer) || import_typescript2.default.isParenthesizedExpression(initializer) || import_typescript2.default.isSatisfiesExpression(initializer))) {
-        initializer = initializer.expression;
-      }
-      if (initializer && import_typescript2.default.isObjectLiteralExpression(initializer)) {
-        const paths = /* @__PURE__ */ new Map();
-        for (const member of initializer.properties) {
-          if (import_typescript2.default.isPropertyAssignment(member) && import_typescript2.default.isIdentifier(member.name) && (import_typescript2.default.isStringLiteral(member.initializer) || import_typescript2.default.isNoSubstitutionTemplateLiteral(member.initializer))) {
-            paths.set(member.name.text, member.initializer.text);
-          }
-        }
-        if (paths.size > 0) found.set(node.name.text, paths);
-      }
-    }
-    import_typescript2.default.forEachChild(node, visit);
-  };
-  visit(sf);
-  return found;
-}
 function localConstants(sf) {
   const found = /* @__PURE__ */ new Map();
   const visit = (node) => {
@@ -1298,7 +1275,7 @@ function localFunctions(sf) {
   return found;
 }
 function fileScope(sf) {
-  return { vocabulary: objectVocabulary(sf), constants: localConstants(sf), functions: localFunctions(sf), imported: () => null };
+  return { constants: localConstants(sf), functions: localFunctions(sf), imported: () => null };
 }
 function moduleLinks(sf) {
   const named = /* @__PURE__ */ new Map();
@@ -1332,7 +1309,6 @@ function moduleScopes(parsed, resolve2) {
     const own = fileScope(sf);
     let links = null;
     const scope = {
-      vocabulary: own.vocabulary,
       constants: own.constants,
       functions: own.functions,
       imported(name) {
@@ -1346,7 +1322,7 @@ function moduleScopes(parsed, resolve2) {
         for (const specifier of links.star) {
           const target = resolve2(file, specifier);
           const targetScope = target === null ? null : scopeOf(target);
-          if (targetScope && (targetScope.constants.has(name) || targetScope.vocabulary.has(name) || targetScope.functions.has(name))) return { scope: targetScope, name };
+          if (targetScope && (targetScope.constants.has(name) || targetScope.functions.has(name))) return { scope: targetScope, name };
         }
         return null;
       }
@@ -1363,13 +1339,11 @@ function declarationOf(scope, name, depth = 0) {
   const link = scope.imported(name);
   return link ? declarationOf(link.scope, link.name, depth + 1) : null;
 }
-function vocabularyOf(scope, name, depth = 0) {
-  if (depth > MAX_HOPS) return null;
-  const local = scope.vocabulary.get(name);
-  if (local) return local;
-  if (scope.constants.has(name)) return null;
-  const link = scope.imported(name);
-  return link ? vocabularyOf(link.scope, link.name, depth + 1) : null;
+function isList(value) {
+  return Array.isArray(value);
+}
+function isMembers(value) {
+  return value instanceof Map;
 }
 function functionOf(scope, name, depth = 0) {
   if (depth > MAX_HOPS) return null;
@@ -1392,17 +1366,17 @@ function evaluateCondition(node, scope, depth, env) {
   if (left === null || right === null) return null;
   return equal ? left === right : left !== right;
 }
-function evaluateBody(body, scope, depth, env) {
-  if (!import_typescript2.default.isBlock(body) && !import_typescript2.default.isReturnStatement(body) && !import_typescript2.default.isIfStatement(body)) return import_typescript2.default.isExpression(body) ? evaluatePath(body, scope, depth + 1, env) : null;
+function evaluateBody(body, scope, depth, env, read) {
+  if (!import_typescript2.default.isBlock(body) && !import_typescript2.default.isReturnStatement(body) && !import_typescript2.default.isIfStatement(body)) return import_typescript2.default.isExpression(body) ? read(body, scope, depth + 1, env) : null;
   const statements = import_typescript2.default.isBlock(body) ? body.statements : [body];
   for (const statement of statements) {
-    if (import_typescript2.default.isReturnStatement(statement)) return evaluatePath(statement.expression, scope, depth + 1, env);
+    if (import_typescript2.default.isReturnStatement(statement)) return read(statement.expression, scope, depth + 1, env);
     if (!import_typescript2.default.isIfStatement(statement)) return null;
     const taken = evaluateCondition(statement.expression, scope, depth, env);
     if (taken === null) return null;
     const branch = taken ? statement.thenStatement : statement.elseStatement;
     if (branch === void 0) continue;
-    return evaluateBody(branch, scope, depth + 1, env);
+    return evaluateBody(branch, scope, depth + 1, env, read);
   }
   return null;
 }
@@ -1412,24 +1386,123 @@ function wrappedPath(call, inner, scope, depth, env) {
   const found = import_typescript2.default.isIdentifier(call.expression) ? functionOf(scope, name) : null;
   const param = found?.fn.parameters[0]?.name;
   if (found && found.fn.body && param && import_typescript2.default.isIdentifier(param)) {
-    const out = evaluateBody(found.fn.body, found.scope, depth + 1, { ...env, bindings: /* @__PURE__ */ new Map([[param.text, inner]]) });
+    const out = evaluateBody(found.fn.body, found.scope, depth + 1, { ...env, bindings: /* @__PURE__ */ new Map([[param.text, inner]]) }, evaluatePath);
     if (out !== null && out.startsWith("/")) return out;
   }
   const prefix = env.wrappers?.[name];
   return prefix === void 0 ? inner : joinPath(prefix.replace(/\/+$/, ""), inner);
 }
-function evaluatePath(node, scope, depth = 0, env = {}) {
-  if (!node || depth > MAX_HOPS * 4) return null;
-  if (import_typescript2.default.isStringLiteral(node) || import_typescript2.default.isNoSubstitutionTemplateLiteral(node)) return node.text;
-  if (import_typescript2.default.isParenthesizedExpression(node) || import_typescript2.default.isAsExpression(node) || import_typescript2.default.isSatisfiesExpression(node)) return evaluatePath(node.expression, scope, depth + 1, env);
-  if (import_typescript2.default.isPropertyAccessExpression(node) && import_typescript2.default.isIdentifier(node.expression)) {
-    return vocabularyOf(scope, node.expression.text)?.get(node.name.text) ?? null;
+function memberKey(name, scope, depth, env) {
+  if (import_typescript2.default.isIdentifier(name) || import_typescript2.default.isStringLiteral(name) || import_typescript2.default.isNoSubstitutionTemplateLiteral(name) || import_typescript2.default.isNumericLiteral(name)) return name.text;
+  return import_typescript2.default.isComputedPropertyName(name) ? evaluatePath(name.expression, scope, depth + 1, env) : null;
+}
+function objectVocabulary(node, scope, depth, env) {
+  const members = /* @__PURE__ */ new Map();
+  for (const member of node.properties) {
+    if (import_typescript2.default.isSpreadAssignment(member)) {
+      const spread = evaluateValue(member.expression, scope, depth + 1, env);
+      if (isMembers(spread)) for (const [key, value] of spread) members.set(key, value);
+    } else if (import_typescript2.default.isPropertyAssignment(member)) {
+      const key = memberKey(member.name, scope, depth, env);
+      const value = key === null ? null : evaluateValue(member.initializer, scope, depth + 1, env);
+      if (key !== null && value !== null) members.set(key, value);
+    }
   }
+  return members;
+}
+function listOf(elements, scope, depth, env) {
+  const out = [];
+  for (const element of elements) {
+    const spread = import_typescript2.default.isSpreadElement(element);
+    const value = evaluateValue(spread ? element.expression : element, scope, depth + 1, env);
+    if (value === null || spread && !isList(value)) return null;
+    if (isList(value) && spread) out.push(...value);
+    else out.push(value);
+  }
+  return out;
+}
+function entriesOf(value) {
+  if (isMembers(value)) return value;
+  if (!isList(value)) return null;
+  const members = /* @__PURE__ */ new Map();
+  for (const pair of value) {
+    const [key, member] = isList(pair) ? pair : [];
+    if (typeof key !== "string" || member === void 0) return null;
+    members.set(key, member);
+  }
+  return members;
+}
+function mapped(list, callback, scope, depth, env) {
+  const elements = evaluateValue(list, scope, depth + 1, env);
+  const inline = import_typescript2.default.isArrowFunction(callback) || import_typescript2.default.isFunctionExpression(callback);
+  const found = inline ? { fn: callback, scope } : import_typescript2.default.isIdentifier(callback) ? functionOf(scope, callback.text) : null;
+  const param = found?.fn.parameters[0]?.name;
+  if (!isList(elements) || !found?.fn.body || !param || !import_typescript2.default.isIdentifier(param)) return null;
+  const outer = inline ? [...env.bindings ?? []] : [];
+  const out = [];
+  for (const element of elements) {
+    const value = evaluateBody(found.fn.body, found.scope, depth + 1, { ...env, bindings: new Map([...outer, [param.text, element]]) }, evaluateValue);
+    if (value === null) return null;
+    out.push(value);
+  }
+  return out;
+}
+function newMap(node, scope, depth, env) {
+  while (import_typescript2.default.isParenthesizedExpression(node)) node = node.expression;
+  if (!import_typescript2.default.isNewExpression(node) || !import_typescript2.default.isIdentifier(node.expression) || node.expression.text !== "Map") return null;
+  const [pairs] = node.arguments ?? [];
+  return pairs === void 0 ? /* @__PURE__ */ new Map() : entriesOf(evaluateValue(pairs, scope, depth + 1, env));
+}
+function collectionCall(node, scope, depth, env) {
+  const callee = node.expression;
+  if (!import_typescript2.default.isPropertyAccessExpression(callee)) return void 0;
+  const method = callee.name.text;
+  const [first] = node.arguments;
+  if (import_typescript2.default.isIdentifier(callee.expression) && callee.expression.text === "Object") {
+    if (first === void 0 || node.arguments.length !== 1) return void 0;
+    const owner = evaluateValue(first, scope, depth + 1, env);
+    if (method === "fromEntries") return entriesOf(owner);
+    if (method === "keys") return isMembers(owner) ? [...owner.keys()] : null;
+    if (method === "values") return isMembers(owner) ? [...owner.values()] : null;
+    return void 0;
+  }
+  if (method === "map" && first !== void 0 && node.arguments.length === 1) return mapped(callee.expression, first, scope, depth, env);
+  if ((method === "keys" || method === "values") && node.arguments.length === 0) {
+    const map = newMap(callee.expression, scope, depth, env);
+    if (map === null) return void 0;
+    return method === "keys" ? [...map.keys()] : [...map.values()];
+  }
+  return void 0;
+}
+function evaluateValue(node, scope, depth = 0, env = {}) {
+  if (!node || depth > MAX_HOPS * 4) return null;
+  if (import_typescript2.default.isParenthesizedExpression(node) || import_typescript2.default.isAsExpression(node) || import_typescript2.default.isSatisfiesExpression(node)) return evaluateValue(node.expression, scope, depth + 1, env);
   if (import_typescript2.default.isIdentifier(node)) {
     const bound = env.bindings?.get(node.text);
     if (bound !== void 0) return bound;
     const declared = declarationOf(scope, node.text);
-    return declared ? evaluatePath(declared.expression, declared.scope, depth + 1, env) : null;
+    return declared ? evaluateValue(declared.expression, declared.scope, depth + 1, env) : null;
+  }
+  if (import_typescript2.default.isPropertyAccessExpression(node) || import_typescript2.default.isElementAccessExpression(node)) {
+    const key = import_typescript2.default.isPropertyAccessExpression(node) ? node.name.text : evaluatePath(node.argumentExpression, scope, depth + 1, env);
+    const owner = key === null ? null : evaluateValue(node.expression, scope, depth + 1, env);
+    return key !== null && isMembers(owner) ? owner.get(key) ?? null : null;
+  }
+  if (import_typescript2.default.isArrayLiteralExpression(node)) return listOf(node.elements, scope, depth, env);
+  if (import_typescript2.default.isObjectLiteralExpression(node)) return objectVocabulary(node, scope, depth, env);
+  if (import_typescript2.default.isCallExpression(node)) {
+    const collection = collectionCall(node, scope, depth, env);
+    if (collection !== void 0) return collection;
+  }
+  return evaluatePath(node, scope, depth, env);
+}
+function evaluatePath(node, scope, depth = 0, env = {}) {
+  if (!node || depth > MAX_HOPS * 4) return null;
+  if (import_typescript2.default.isStringLiteral(node) || import_typescript2.default.isNoSubstitutionTemplateLiteral(node)) return node.text;
+  if (import_typescript2.default.isParenthesizedExpression(node) || import_typescript2.default.isAsExpression(node) || import_typescript2.default.isSatisfiesExpression(node)) return evaluatePath(node.expression, scope, depth + 1, env);
+  if (import_typescript2.default.isIdentifier(node) || import_typescript2.default.isPropertyAccessExpression(node) || import_typescript2.default.isElementAccessExpression(node)) {
+    const value = evaluateValue(node, scope, depth, env);
+    return typeof value === "string" ? value : null;
   }
   if (import_typescript2.default.isTemplateExpression(node)) {
     let out = node.head.text;
@@ -1483,11 +1556,25 @@ function joinPath(prefix, path) {
 }
 function routeRows(sf, scope = fileScope(sf), env = {}) {
   const rows = [];
-  const push = (pathNode, component, pageName, prefix, at = scope) => {
-    const raw = evaluatePath(pathNode, at, 0, env);
+  const pushValue = (raw, source, component, pageName, prefix) => {
     if (raw === "*") return;
     const path = raw === null ? null : joinPath(prefix, raw);
-    rows.push({ path, component, pageName, source: pathNode ? pathNode.getText(pathNode.getSourceFile()) : "<no path>", dynamic: path === null ? false : isDynamicPath(path) });
+    rows.push({ path, component, pageName, source, dynamic: path === null ? false : isDynamicPath(path) });
+  };
+  const sourceOf = (node) => node ? node.getText(node.getSourceFile()) : "<no path>";
+  const push = (pathNode, component, pageName, prefix) => {
+    pushValue(evaluatePath(pathNode, scope, 0, env), sourceOf(pathNode), component, pageName, prefix);
+  };
+  const pushPaths = (pathNode, component, at, spread = false) => {
+    const value = evaluateValue(pathNode, at, 0, env);
+    if (isList(value) && value.every((one) => typeof one === "string")) for (const one of value) pushValue(one, sourceOf(pathNode), component, null, "");
+    else pushValue(typeof value === "string" && !spread ? value : null, sourceOf(pathNode), component, null, "");
+  };
+  const pushElements = (elements, component, at) => {
+    for (const one of elements) {
+      if (import_typescript2.default.isSpreadElement(one)) pushPaths(one.expression, component, at, true);
+      else pushPaths(one, component, at);
+    }
   };
   const visit = (node) => {
     if (import_typescript2.default.isCallExpression(node) && import_typescript2.default.isPropertyAccessExpression(node.expression) && node.expression.name.text === "page" && node.arguments.length >= 2) {
@@ -1507,9 +1594,9 @@ function routeRows(sf, scope = fileScope(sf), env = {}) {
       const component = componentNode && import_typescript2.default.isIdentifier(componentNode) ? componentNode.text : null;
       const pathNode = attributes.get("path") ?? null;
       const declared = pathNode && import_typescript2.default.isIdentifier(pathNode) ? declarationOf(scope, pathNode.text) : null;
-      if (declared && import_typescript2.default.isArrayLiteralExpression(declared.expression)) for (const one of declared.expression.elements) push(one, component, null, "", declared.scope);
-      else if (pathNode && import_typescript2.default.isArrayLiteralExpression(pathNode)) for (const one of pathNode.elements) push(one, component, null, "");
-      else push(pathNode, component, null, "");
+      if (declared && import_typescript2.default.isArrayLiteralExpression(declared.expression)) pushElements(declared.expression.elements, component, declared.scope);
+      else if (pathNode && import_typescript2.default.isArrayLiteralExpression(pathNode)) pushElements(pathNode.elements, component, scope);
+      else pushPaths(pathNode, component, scope);
     }
     import_typescript2.default.forEachChild(node, visit);
   };
@@ -1542,6 +1629,26 @@ function jsxTagsIn(node) {
   visit(node);
   return found;
 }
+function chosenNames(node, found) {
+  if (import_typescript2.default.isParenthesizedExpression(node)) chosenNames(node.expression, found);
+  else if (import_typescript2.default.isIdentifier(node)) found.add(node.text);
+  else if (import_typescript2.default.isConditionalExpression(node)) {
+    chosenNames(node.whenTrue, found);
+    chosenNames(node.whenFalse, found);
+  } else if (import_typescript2.default.isBinaryExpression(node) && (node.operatorToken.kind === import_typescript2.default.SyntaxKind.AmpersandAmpersandToken || node.operatorToken.kind === import_typescript2.default.SyntaxKind.BarBarToken)) {
+    chosenNames(node.left, found);
+    chosenNames(node.right, found);
+  }
+}
+function jsxAttributeNamesIn(node) {
+  const found = /* @__PURE__ */ new Set();
+  const visit = (child) => {
+    if (import_typescript2.default.isJsxAttribute(child) && child.initializer && import_typescript2.default.isJsxExpression(child.initializer) && child.initializer.expression) chosenNames(child.initializer.expression, found);
+    import_typescript2.default.forEachChild(child, visit);
+  };
+  visit(node);
+  return new Set([...found].filter((name) => /^[A-Z]/.test(name)));
+}
 function localDeclarations(sf) {
   const found = new Map(localConstants(sf));
   for (const statement of sf.statements) {
@@ -1571,7 +1678,7 @@ function componentPages(component, sf, resolve2, seen = /* @__PURE__ */ new Set(
   const declaration = locals.get(component);
   if (!declaration) return [];
   const pages = [];
-  for (const name of /* @__PURE__ */ new Set([...jsxTagsIn(declaration), ...localCalleesIn(declaration, locals)])) {
+  for (const name of /* @__PURE__ */ new Set([...jsxTagsIn(declaration), ...jsxAttributeNamesIn(declaration), ...localCalleesIn(declaration, locals)])) {
     if (name === component) continue;
     pages.push(...componentPages(name, sf, resolve2, seen, depth + 1));
   }
@@ -2879,7 +2986,7 @@ function mountUrl(options) {
   if (options.width !== null && options.width !== void 0) query.set("w", String(options.width));
   return `${STATES_HARNESS_PATH}?${query.toString()}`;
 }
-var memberKey = (member) => member === null ? "null" : member;
+var memberKey2 = (member) => member === null ? "null" : member;
 function siteFor(union, hints) {
   if (typeof hints.component === "string") return union.inputs.find((s) => s.component === hints.component) ?? union.inputs[0] ?? null;
   return union.inputs.find((s) => s.component !== null) ?? union.inputs[0] ?? null;
@@ -2923,7 +3030,7 @@ function resolveMount(inventory, capture, defaultLeg) {
       })
     );
   }
-  const props = { ...hints.props, ...hints.members?.[memberKey(capture.member)], [site.field]: capture.member };
+  const props = { ...hints.props, ...hints.members?.[memberKey2(capture.member)], [site.field]: capture.member };
   return { ...base, component, field: site.field, props };
 }
 function harnessStateExpression() {

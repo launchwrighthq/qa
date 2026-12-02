@@ -26,10 +26,10 @@ const SITE = {
   '/invites': { controls: [] },
 };
 
-function io() {
+function io(config: Record<string, unknown> = {}) {
   const out: string[] = [];
   const err: string[] = [];
-  return { out, err, opts: (cwd: string) => ({ cwd, out: (l: string) => out.push(l), err: (l: string) => err.push(l), config: {} }) };
+  return { out, err, opts: (cwd: string) => ({ cwd, out: (l: string) => out.push(l), err: (l: string) => err.push(l), config }) };
 }
 
 describe('lw qa paths', () => {
@@ -41,6 +41,14 @@ describe('lw qa paths', () => {
     const plan = JSON.parse(readFileSync(join(root, '.lw/qa/paths/paths/plan.desktop.json'), 'utf8'));
     expect(plan).toMatchObject({ leg: 'desktop', surface: 'web', root: '/', maxDepth: 3, maxEdges: 12 });
     expect(plan.targets.map((t: { route: string }) => t.route)).toEqual(['/invites']);
+  });
+
+  it('plan carries qa.paths.shell into the plan of each leg', async () => {
+    const root = await project(FILES);
+    const { opts } = io({ qa: { paths: { shell: '#app' } } });
+    expect(await createPathsCommand({ clock: fakeClock() }).run(['plan'], opts(root))).toBe(0);
+    const plan = JSON.parse(readFileSync(join(root, '.lw/qa/paths/paths/plan.desktop.json'), 'utf8'));
+    expect(plan.shell).toBe('#app');
   });
 
   it('plan refuses a named leg whose surface has no route table', async () => {

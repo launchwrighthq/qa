@@ -9,6 +9,7 @@ import { computeManifest, type ConsentManifest } from '../services/contract.mts'
 import { loadStorage } from '../services/peers.mts';
 import { legDefinitions } from '../services/legs.mts';
 import { publishReport } from '../services/publish.mts';
+import { extensionReportRules } from './extensions.mts';
 import type { QaCommandOptions, QaSubcommand } from './qa.command.mts';
 
 const USAGE = 'usage: lw qa publish <slug> [--allow-all | --allow <item-id>]   the slug is the report file name without .md';
@@ -59,7 +60,7 @@ const publish: QaSubcommand = {
         reportDir: config.reportDir,
         slug,
         driver,
-        check: { legs: legDefinitions(config).map((l) => l.name), blankStdDev: config.evidence.blankStdDev },
+        check: { legs: legDefinitions(config).map((l) => l.name), blankStdDev: config.evidence.blankStdDev, rules: extensionReportRules(opts.extensions ?? []) },
       });
       for (const f of files) opts.out(`${f.key}  ${f.bytes} bytes${f.url ? `  ${f.url}` : ''}`);
       opts.out(`lw qa publish: ${files.length} files to storage disk ${disk}`);

@@ -1,7 +1,7 @@
 import { tmpDir } from '../../../../src/kernel/testing/index.mts';
 import { describe, expect, it } from 'vitest';
 import { capabilities } from '../../../../src/device/services/browserstack.mts';
-import { deviceKind, registerDeviceKind } from '../../../../src/device/services/device-kinds.mts';
+import { deviceKind, deviceKindSources, registerDeviceKind } from '../../../../src/device/services/device-kinds.mts';
 import { collectDoctor } from '../../../../src/device/services/doctor.mts';
 import { createDeviceContext } from '../../../../src/device/services/rigs.mts';
 import { androidRunner, deviceConfig, FakeSite, fakeDeps } from '../../../support/device.mts';
@@ -39,5 +39,17 @@ describe('registerDeviceKind', () => {
   it('refuses a kind that no one registered', () => {
     expect(() => deviceKind('android-watch')).toThrow(expect.objectContaining({ code: 'qa.device.kind' }));
     expect(() => deviceConfig({ devices: { watch: { rig: 'local', kind: 'android-watch' } } })).toThrow(/registerDeviceKind/);
+  });
+
+  it('records qa-device as the source of each built-in kind', () => {
+    const sources = deviceKindSources();
+    for (const kind of ['android', 'android-emulator', 'ios', 'ios-simulator', 'ios-safari', 'android-chrome']) expect(sources.get(kind)).toBe('qa-device');
+  });
+
+  it('replaces a kind on a bare call and keeps its recorded source', () => {
+    registerDeviceKind('ios', { access: 'webkit', target: 'ios-webkit', simulator: false });
+    expect(deviceKind('ios')).toEqual({ access: 'webkit', target: 'ios-webkit', simulator: false });
+    expect(deviceKindSources().get('ios')).toBe('qa-device');
+    expect(deviceKindSources().has('android-tv')).toBe(false);
   });
 });

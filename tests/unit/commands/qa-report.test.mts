@@ -2,6 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpDir } from '../../../src/kernel/testing/index.mts';
 import { describe, expect, it } from 'vitest';
+import type { QaExtension } from '../../../src/commands/extensions.mts';
 import report from '../../../src/commands/qa-report.mts';
 import { renderReport } from '../../../src/services/report.mts';
 import { writeIssueReportFixture, writeReportFixture } from '../../../src/testing/report-fixture.mts';
@@ -101,6 +102,14 @@ describe('lw qa report', () => {
     await expect(renderReport(join(root, `docs/qa/${slug}.md`), missing, root)).rejects.toThrow(
       `The page template of the spec renderer is not at ${join(missing, 'spec-template.html')}. Reinstall @launchwrighthq/qa.`,
     );
+  });
+
+  it('check exits 1 with qa.check.rule and the rule name when an extension rule throws', async () => {
+    const { root, slug } = await project();
+    const c = io();
+    const broken: QaExtension = { name: 'qa-device', reportChecks: () => [{ name: 'device:broken', run: () => { throw new Error('no trace'); } }] };
+    expect(await report.run(['check', `docs/qa/${slug}.md`], { ...c.opts(root), extensions: [broken] })).toBe(1);
+    expect(c.err).toEqual(['lw qa report check: qa.check.rule: The rule device:broken failed: no trace. Fix the rule in its extension.']);
   });
 
   it('exits 2 with the usage for a bad call', async () => {

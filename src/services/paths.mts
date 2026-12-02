@@ -414,6 +414,7 @@ export function buildCrawlPlan(args: {
   stepTimeoutMs?: number;
   dismiss?: DismissEntry[];
   overlayWaitMs?: number;
+  shell?: string;
 }): CrawlPlan {
   return {
     slug: args.slug,
@@ -427,6 +428,7 @@ export function buildCrawlPlan(args: {
     stepTimeoutMs: args.stepTimeoutMs ?? STEP_TIMEOUT_MS,
     dismiss: args.dismiss ?? [],
     overlayWaitMs: args.overlayWaitMs ?? 0,
+    ...(args.shell === undefined ? {} : { shell: args.shell }),
   };
 }
 

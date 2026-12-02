@@ -2,7 +2,7 @@
 // extension module adds its own subcommands and targets (`./extensions.mts`).
 import { qaConfigOf } from '../config.mts';
 import type { QaTarget } from '../drivers/target/contract.mts';
-import { extensionTargets, loadExtensions, type QaExtension } from './extensions.mts';
+import { extensionTargets, installExtensions, loadExtensions, type QaExtension } from './extensions.mts';
 
 /** The options the CLI gives a module command, plus test overrides. */
 export interface QaCommandOptions {
@@ -33,6 +33,7 @@ export interface QaCommandOptions {
   /**
    * Extension modules the CLI always has. The `lw-qa` bin gives the intake and device extensions of
    * the library, which have no `qa-<x>` package to load. An enabled config section of the same name wins.
+   * The entries of `qa.extensions` load after them. The caller registers a TypeScript loader for them.
    */
   extensions?: readonly QaExtension[];
 }
@@ -118,8 +119,9 @@ export const qaCommand = {
   async run(args: string[], given: QaCommandOptions): Promise<number> {
     const opts = named(given);
     const [first, ...rest] = args;
-    const loaded = await loadExtensions(opts.cwd, opts.config);
+    const loaded = await loadExtensions(opts.cwd, opts.config, opts.extensions);
     const extensions = [...(opts.extensions ?? []).filter((e) => !loaded.some((l) => l.name === e.name)), ...loaded];
+    installExtensions(extensions, SUBCOMMANDS);
     if (first === undefined || first === '--help' || first === '-h') return usage(opts, extensions);
     const spec = await subcommandOf(first, extensions);
     if (spec === undefined) {
@@ -127,7 +129,7 @@ export const qaCommand = {
       return usage(opts, extensions);
     }
     const added = extensions.some((e) => e.targets) ? extensionTargets(extensions, qaConfigOf(opts.config), opts.cwd, opts.processEnv) : {};
-    return spec.run(rest, { ...opts, targets: { ...added, ...opts.targets } });
+    return spec.run(rest, { ...opts, extensions, targets: { ...added, ...opts.targets } });
   },
 };
 

@@ -5,13 +5,14 @@ import { qaConfigOf } from '../config.mts';
 import { legDefinitions } from '../services/legs.mts';
 import { checkReport, RENDERER_DIR, renderReport, scoreReport, updateReport } from '../services/report.mts';
 import { buildViewer } from '../services/viewer.mts';
+import { extensionReportRules } from './extensions.mts';
 import type { QaCommandOptions, QaSubcommand } from './qa.command.mts';
 
 const ACTIONS = ['check', 'update', 'render', 'viewer'] as const;
 
 const USAGE = [
   'usage: lw qa report <check|update|render|viewer> <report.md>',
-  '  check   exit 1 and list every problem: missing, blank, unembedded or edited evidence, a wrong Status, an issue with no statement, a CONFIRMED finding with no severity',
+  '  check   exit 1 and list every problem: missing, blank, unembedded or edited evidence, a wrong Status, an issue with no statement, a CONFIRMED finding with no severity, a problem of an extension rule',
   '  update  write section 3, the section 5 lines and the Status, Legs and Coverage lines from the ledger, and print the score',
   '  render  write <reportDir>/dist/<slug>.html with the spec renderer',
   '  viewer  write the interactive multi-page viewer under <reportDir>/dist/<slug>-viewer/',
@@ -31,7 +32,7 @@ const report: QaSubcommand = {
     const legs = legDefinitions(config).map((l) => l.name);
     try {
       if (action === 'check') {
-        const problems = await checkReport(md, { legs, blankStdDev: config.evidence.blankStdDev, root: opts.cwd });
+        const problems = await checkReport(md, { legs, blankStdDev: config.evidence.blankStdDev, root: opts.cwd, rules: extensionReportRules(opts.extensions ?? []) });
         if (problems.length === 0) {
           opts.out(`lw qa report check: ${file} passes`);
           return 0;

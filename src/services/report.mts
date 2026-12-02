@@ -60,32 +60,50 @@ export function slugOf(mdPath: string): string {
 
 /** One problem of a report. `row` and `leg` name the evidence it concerns. */
 export interface ReportProblem {
-  code:
-    | 'header'
-    | 'section'
-    | 'plan'
-    | 'ledger'
-    | 'missing-file'
-    | 'hash'
-    | 'unlisted-file'
-    | 'block'
-    | 'block-edited'
-    | 'unembedded'
-    | 'embedded-twice'
-    | 'embed-unledgered'
-    | 'embed-outside'
-    | 'status'
-    | 'no-evidence'
-    | 'blank'
-    | 'intake-link'
-    | 'issue-statement'
-    | 'issue-unknown'
-    | 'issue-evidence'
-    | 'finding-severity';
+  /** A built-in code (`ReportProblemCode`) or the name of an extension rule. */
+  code: string;
   message: string;
   row?: string;
   leg?: string;
 }
+
+/** What a report rule of an extension gets: the report path, the body of each section by number, and the ledger. */
+export interface ReportRuleContext {
+  file: string;
+  sections: ReadonlyMap<number, string>;
+  ledger: Ledger | null;
+}
+
+/** A report rule of an extension. Each problem it gives carries the rule name as its code. */
+export interface ReportRule {
+  /** `<prefix>:<rule>`, for example `device:no-raw-adb`. */
+  readonly name: string;
+  run(ctx: ReportRuleContext): readonly Omit<ReportProblem, 'code'>[] | Promise<readonly Omit<ReportProblem, 'code'>[]>;
+}
+
+/** The code of a built-in report problem. */
+export type ReportProblemCode =
+  | 'header'
+  | 'section'
+  | 'plan'
+  | 'ledger'
+  | 'missing-file'
+  | 'hash'
+  | 'unlisted-file'
+  | 'block'
+  | 'block-edited'
+  | 'unembedded'
+  | 'embedded-twice'
+  | 'embed-unledgered'
+  | 'embed-outside'
+  | 'status'
+  | 'no-evidence'
+  | 'blank'
+  | 'intake-link'
+  | 'issue-statement'
+  | 'issue-unknown'
+  | 'issue-evidence'
+  | 'finding-severity';
 
 /**
  * The computed status (spec 2.12.2). A `passed` result without ledger evidence counts as not run.
@@ -364,6 +382,8 @@ export interface CheckOptions extends ValidateOptions {
   blankStdDev?: number;
   /** The project root. A section 4 link to reporter media resolves against it. Without it, every such link is outside `assets/<slug>/`. */
   root?: string;
+  /** The rules of the extensions. */
+  rules?: readonly ReportRule[];
 }
 
 /** The problems of one link to reporter media (spec 2.15.4). The link sits in section 4, for an issue of the header, to a file of the record. */
@@ -425,12 +445,38 @@ function issueStatementProblems(p: Parsed, manifest: Manifest, entries: readonly
   return out;
 }
 
-/** Every problem of a report (spec 2.12.3). An empty list means the report passes. */
+/** The body of each section, by number. A repeated number keeps its first section. */
+function sectionTexts(p: Parsed): Map<number, string> {
+  const out = new Map<number, string>();
+  for (const n of p.sections.keys()) {
+    const range = sectionRange(p, n);
+    if (range) out.set(n, p.lines.slice(range[0], range[1]).join('\n'));
+  }
+  return out;
+}
+
+/** The problems of the extension rules. */
+async function ruleProblems(r: LoadedReport, p: Parsed, rules: readonly ReportRule[]): Promise<ReportProblem[]> {
+  if (rules.length === 0) return [];
+  const ctx: ReportRuleContext = { file: r.mdPath, sections: sectionTexts(p), ledger: r.ledger };
+  const out: ReportProblem[] = [];
+  for (const rule of rules) {
+    for (const problem of await rule.run(ctx)) out.push({ ...problem, code: rule.name });
+  }
+  return out;
+}
+
+/** Every problem of a report, then the problems of the extension rules. An empty list means the report passes. */
 export async function checkReport(mdPath: string, opts: CheckOptions = {}): Promise<ReportProblem[]> {
   const r = await loadReport(mdPath, opts);
   const p = parse(r.text);
+  return [...(await builtinProblems(r, p, opts)), ...(await ruleProblems(r, p, opts.rules ?? []))];
+}
+
+/** The problems of the built-in report rules. */
+async function builtinProblems(r: LoadedReport, p: Parsed, opts: CheckOptions): Promise<ReportProblem[]> {
   const problems: ReportProblem[] = [];
-  const add = (code: ReportProblem['code'], message: string, where: { row?: string; leg?: string } = {}): void => {
+  const add = (code: ReportProblemCode, message: string, where: { row?: string; leg?: string } = {}): void => {
     problems.push({ code, message, ...where });
   };
 

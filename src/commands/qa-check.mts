@@ -5,6 +5,7 @@ import { isCodedError, LaunchwrightError, systemClock } from '../kernel/index.mt
 import { parseCommandArgs, UsageError } from '../kernel/services/args.mts';
 import { qaConfig, withAppPaths } from '../config.mts';
 import { findingLine, runChecks } from '../services/check.mts';
+import { extensionCheckRules } from './extensions.mts';
 import type { QaCommandOptions, QaSubcommand } from './qa.command.mts';
 
 const USAGE = [
@@ -14,6 +15,7 @@ const USAGE = [
   '  S1      no raw SQL in a .world.mts, and a feature with a client route has a .world.mts',
   '  wait    no waitForTimeout in a .world.mts, a .shots.json or a file under a qa/ folder',
   '  S3      no file in qa.buildDirs holds lw-qa-dev-only',
+  '  <x>:<y> a rule of the extension module qa-<x> or <x>',
   '  --build a missing folder of qa.buildDirs is a finding too',
 ];
 
@@ -35,7 +37,13 @@ async function run(args: string[], opts: QaCommandOptions): Promise<number> {
     const keys = parsed.error.issues.map((i) => `qa.${i.path.map(String).join('.')} ${i.message}`);
     throw new LaunchwrightError('qa.config.invalid', `Config section qa is invalid: ${keys.join('; ')}`, { context: { keys } });
   }
-  const findings = await runChecks({ root: opts.cwd, qa: withAppPaths(parsed.data, opts.config), generated: systemClock.date().toISOString(), requireBuild: build });
+  const findings = await runChecks({
+    root: opts.cwd,
+    qa: withAppPaths(parsed.data, opts.config),
+    generated: systemClock.date().toISOString(),
+    requireBuild: build,
+    rules: extensionCheckRules(opts.extensions ?? []),
+  });
   for (const f of findings) opts.out(findingLine(f));
   opts.err(findings.length === 0 ? 'lw qa check: no finding' : `lw qa check: ${findings.length} finding(s)`);
   return findings.length === 0 ? 0 : 1;

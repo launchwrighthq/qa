@@ -1,8 +1,10 @@
 import { z } from 'zod';
-import { Q as QaConfig$1 } from './config-BFq7gLZD.cjs';
-import { P as Provider, Q as QaExtension } from './extensions-CH3LFsFo.cjs';
+import { Q as QaConfig$1 } from './config-Qde0pS0l.cjs';
+import { P as Provider, Q as QaExtension } from './extensions-CyyO3Mn5.cjs';
+export { D as DeviceAccess, a as DeviceKind, d as deviceKind, b as deviceKindNames, c as deviceKindSources, r as registerDeviceKind } from './extensions-CyyO3Mn5.cjs';
 import { Q as QaTarget } from './contract-B9QWKAsv.cjs';
-import './app-KXgbRXYO.cjs';
+import './types-BNyxx8Kr.cjs';
+import './project-CiLPPCxj.cjs';
 
 /** The host proxy of a rig whose gateway does not hairpin (spec 2.9, `ingress: host-proxy`). */
 declare const hostProxyConfig: z.ZodObject<{
@@ -159,29 +161,6 @@ declare const cloudDeviceKeys: z.ZodObject<{
  */
 declare const qaDeviceProvider: Provider;
 
-/** How lw reaches a device: adb, the WebKit inspector of iOS, or WebDriver on a cloud phone. */
-type DeviceAccess = 'adb' | 'webkit' | 'webdriver';
-/** The traits of one device kind. */
-interface DeviceKind {
-    readonly access: DeviceAccess;
-    /** The `qa.target` driver that runs a QA leg on a device of the kind. */
-    readonly target: string;
-    /** `adb` only: an AVD on a rig, with the keys `emulatorDeviceKeys`, that lw boots and stops. */
-    readonly emulator?: boolean;
-    /** `webkit` only: an iOS simulator on a rig, with the keys `simulatorDeviceKeys`. `simctl` takes its screenshots and video. */
-    readonly simulator?: boolean;
-    /** `webdriver` only: the browser of the cloud phone. */
-    readonly browser?: 'chrome' | 'safari';
-    /** `webdriver` only: the WebDriver session reads the page console. */
-    readonly console?: boolean;
-}
-/** Adds or replaces a device kind. A config names it in `qa.device.devices.<name>.kind`. */
-declare function registerDeviceKind(name: string, kind: DeviceKind): void;
-/** The name of every registered kind, sorted. */
-declare function deviceKindNames(): string[];
-/** The traits of `kind`. Throws `qa.device.kind` for a kind that no one registered. */
-declare function deviceKind(kind: string): DeviceKind;
-
 /** The outcome of one process. A non-zero exit is data, not an exception. */
 interface ProcessResult {
     code: number;
@@ -326,4 +305,4 @@ declare const qaExtension: QaExtension;
  */
 declare function deviceTargets(config: QaConfig, deps?: DeviceDeps): Record<string, QaTarget>;
 
-export { DEFAULT_RUN_TIMEOUT_MS, type DeviceAccess, type DeviceClock, type DeviceConfig, type DeviceContext, type DeviceDeps, type DeviceKind, type DoctorCheck, NO_TIMEOUT, type ProcessResult, type ProcessRunner, type QaConfig, type QaDeviceConfig, type Rig, type RigConfig, type RunningProcess, type SocketFactory, type SocketLike, type StartOptions, androidDeviceKeys, browserstackConfig, cloudDeviceKeys, collectDoctor, createDeviceContext, deviceConfig, deviceKind, deviceKindNames, deviceTargets, deviceToolsConfig, emulatorDeviceKeys, formatDoctor, hostProxyConfig, iosDeviceKeys, qaConfigOf, qaDeviceConfig, qaDeviceProvider, qaExtension, registerDeviceKind, resolveDevice, rigConfig, simulatorDeviceKeys, systemDeviceDeps, telegramDeviceConfig, withDevice };
+export { DEFAULT_RUN_TIMEOUT_MS, type DeviceClock, type DeviceConfig, type DeviceContext, type DeviceDeps, type DoctorCheck, NO_TIMEOUT, type ProcessResult, type ProcessRunner, type QaConfig, type QaDeviceConfig, type Rig, type RigConfig, type RunningProcess, type SocketFactory, type SocketLike, type StartOptions, androidDeviceKeys, browserstackConfig, cloudDeviceKeys, collectDoctor, createDeviceContext, deviceConfig, deviceTargets, deviceToolsConfig, emulatorDeviceKeys, formatDoctor, hostProxyConfig, iosDeviceKeys, qaConfigOf, qaDeviceConfig, qaDeviceProvider, qaExtension, resolveDevice, rigConfig, simulatorDeviceKeys, systemDeviceDeps, telegramDeviceConfig, withDevice };

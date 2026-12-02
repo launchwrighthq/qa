@@ -71,10 +71,12 @@ export const qaConfig = z.object({
    * after each settle. A string is a CSS selector; `{ role, name }` is a control; `{ key }` is a key
    * that is pressed while an overlay shows. `overlayWaitMs`: how long the crawl waits after a settle
    * for an overlay or a dismiss control to show. `fixture.persona`: the persona the crawl and the
-   * recordings run signed in as, as on a session row.
+   * recordings run signed in as, as on a session row. `shell`: a CSS selector of the app shell; a
+   * matching element and its ancestors are never an overlay.
    */
   paths: z
     .object({
+      shell: z.string().min(1).optional(),
       dismiss: z
         .array(
           z.union([
@@ -89,6 +91,11 @@ export const qaConfig = z.object({
       fixture: z.strictObject({ persona: z.string().min(1).optional() }).prefault({}),
     })
     .prefault({}),
+  /**
+   * Project extension modules, loaded after the built-in ones in list order. An entry is a path
+   * relative to the project root (`./qa/extensions/device.mts`) or a package name of any scope.
+   */
+  extensions: z.array(z.string().min(1)).default([]),
   /** Folders that only declare types, so the state scan can derive the shape of a parameter type. */
   typeRoots: z.array(z.string()).default([]),
   /** Overrides and additions to the default legs (spec 2.3). `false` removes a default leg. */

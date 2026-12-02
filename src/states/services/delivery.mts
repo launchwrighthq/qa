@@ -13,7 +13,8 @@
 //   is the file `<client root>/pages/<name>.page.tsx`. A `prefix` on an enclosing `group({...})`
 //   call is put in front of the path.
 // - a router table in JSX: `<Route path="/discover" component={Discover} />`. The component is
-//   followed through its import, or through a local constant to the components it mounts.
+//   followed through its import, or through a local constant to the components it mounts or
+//   chooses in a JSX attribute.
 //
 // A union that many pages reach is not a defect. Every route is emitted, nearest first. A union
 // that no page reaches gets an empty list and a sentence, never a guess.
@@ -118,31 +119,6 @@ export function reachFrom(edges: ReadonlyMap<string, string[]>, root: string): M
   return distance;
 }
 
-/** The string members of every `const NAME = { key: '...' }` in a file: a path vocabulary by name. */
-export function objectVocabulary(sf: ts.SourceFile): Map<string, Map<string, string>> {
-  const found = new Map<string, Map<string, string>>();
-  const visit = (node: ts.Node): void => {
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
-      let initializer = node.initializer;
-      while (initializer && (ts.isAsExpression(initializer) || ts.isParenthesizedExpression(initializer) || ts.isSatisfiesExpression(initializer))) {
-        initializer = initializer.expression;
-      }
-      if (initializer && ts.isObjectLiteralExpression(initializer)) {
-        const paths = new Map<string, string>();
-        for (const member of initializer.properties) {
-          if (ts.isPropertyAssignment(member) && ts.isIdentifier(member.name) && (ts.isStringLiteral(member.initializer) || ts.isNoSubstitutionTemplateLiteral(member.initializer))) {
-            paths.set(member.name.text, member.initializer.text);
-          }
-        }
-        if (paths.size > 0) found.set(node.name.text, paths);
-      }
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(sf);
-  return found;
-}
-
 /** The local `const NAME = <expression>` declarations of one file, by name. */
 function localConstants(sf: ts.SourceFile): Map<string, ts.Expression> {
   const found = new Map<string, ts.Expression>();
@@ -167,9 +143,8 @@ function localFunctions(sf: ts.SourceFile): Map<string, ts.FunctionDeclaration> 
   return found;
 }
 
-/** What a path expression of one file is read against: its vocabulary objects, its constants, and its imports. */
+/** What a path expression of one file is read against: its constants, its functions, and its imports. */
 export interface PathScope {
-  vocabulary: ReadonlyMap<string, ReadonlyMap<string, string>>;
   constants: ReadonlyMap<string, ts.Expression>;
   functions: ReadonlyMap<string, ts.FunctionDeclaration>;
   /** The scope of the module that a name of this file comes from, and the name it has there. Null for a local or unknown name. */
@@ -178,7 +153,7 @@ export interface PathScope {
 
 /** The scope of one file alone: an imported name stays unknown. */
 export function fileScope(sf: ts.SourceFile): PathScope {
-  return { vocabulary: objectVocabulary(sf), constants: localConstants(sf), functions: localFunctions(sf), imported: () => null };
+  return { constants: localConstants(sf), functions: localFunctions(sf), imported: () => null };
 }
 
 /** How each name of a file comes from another module: `import { a as b }`, `import b`, `export { a as b } from` and `export * from`. */
@@ -219,7 +194,6 @@ export function moduleScopes(parsed: ReadonlyMap<string, ts.SourceFile>, resolve
     const own = fileScope(sf);
     let links: ReturnType<typeof moduleLinks> | null = null;
     const scope: PathScope = {
-      vocabulary: own.vocabulary,
       constants: own.constants,
       functions: own.functions,
       imported(name) {
@@ -233,7 +207,7 @@ export function moduleScopes(parsed: ReadonlyMap<string, ts.SourceFile>, resolve
         for (const specifier of links.star) {
           const target = resolve(file, specifier);
           const targetScope = target === null ? null : scopeOf(target);
-          if (targetScope && (targetScope.constants.has(name) || targetScope.vocabulary.has(name) || targetScope.functions.has(name))) return { scope: targetScope, name };
+          if (targetScope && (targetScope.constants.has(name) || targetScope.functions.has(name))) return { scope: targetScope, name };
         }
         return null;
       },
@@ -253,22 +227,23 @@ export function declarationOf(scope: PathScope, name: string, depth = 0): { expr
   return link ? declarationOf(link.scope, link.name, depth + 1) : null;
 }
 
-/** The string members of the vocabulary object `name`, following imports. */
-function vocabularyOf(scope: PathScope, name: string, depth = 0): ReadonlyMap<string, string> | null {
-  if (depth > MAX_HOPS) return null;
-  const local = scope.vocabulary.get(name);
-  if (local) return local;
-  if (scope.constants.has(name)) return null;
-  const link = scope.imported(name);
-  return link ? vocabularyOf(link.scope, link.name, depth + 1) : null;
+/** What the scan reads a route expression as: a string, a list, or the members of an object or a `Map`. */
+export type ScanValue = string | readonly ScanValue[] | ReadonlyMap<string, ScanValue>;
+
+function isList(value: ScanValue | null | undefined): value is readonly ScanValue[] {
+  return Array.isArray(value);
+}
+
+function isMembers(value: ScanValue | null | undefined): value is ReadonlyMap<string, ScanValue> {
+  return value instanceof Map;
 }
 
 /**
- * What a path expression is read with beyond its scope: the parameter values inside a wrapper
- * body, and the wrappers that `qa.routeWrappers` declares (function name to the prefix it adds).
+ * What a path expression is read with beyond its scope: the parameter values inside a wrapper or
+ * callback body, and the wrappers that `qa.routeWrappers` declares (function name to the prefix it adds).
  */
 export interface PathEnv {
-  bindings?: ReadonlyMap<string, string>;
+  bindings?: ReadonlyMap<string, ScanValue>;
   wrappers?: Readonly<Record<string, string>>;
 }
 
@@ -299,18 +274,20 @@ function evaluateCondition(node: ts.Expression, scope: PathScope, depth: number,
   return equal ? left === right : left !== right;
 }
 
+type Reader<T> = (node: ts.Node | null | undefined, scope: PathScope, depth: number, env: PathEnv) => T | null;
+
 /** The value a function body returns: an expression body, or `if (<comparison>) return ...; return ...;`. */
-function evaluateBody(body: ts.ConciseBody | ts.Statement, scope: PathScope, depth: number, env: PathEnv): string | null {
-  if (!ts.isBlock(body) && !ts.isReturnStatement(body) && !ts.isIfStatement(body)) return ts.isExpression(body) ? evaluatePath(body, scope, depth + 1, env) : null;
+function evaluateBody<T>(body: ts.ConciseBody | ts.Statement, scope: PathScope, depth: number, env: PathEnv, read: Reader<T>): T | null {
+  if (!ts.isBlock(body) && !ts.isReturnStatement(body) && !ts.isIfStatement(body)) return ts.isExpression(body) ? read(body, scope, depth + 1, env) : null;
   const statements = ts.isBlock(body) ? body.statements : [body];
   for (const statement of statements) {
-    if (ts.isReturnStatement(statement)) return evaluatePath(statement.expression, scope, depth + 1, env);
+    if (ts.isReturnStatement(statement)) return read(statement.expression, scope, depth + 1, env);
     if (!ts.isIfStatement(statement)) return null;
     const taken = evaluateCondition(statement.expression, scope, depth, env);
     if (taken === null) return null;
     const branch = taken ? statement.thenStatement : statement.elseStatement;
     if (branch === undefined) continue;
-    return evaluateBody(branch, scope, depth + 1, env);
+    return evaluateBody(branch, scope, depth + 1, env, read);
   }
   return null;
 }
@@ -327,31 +304,159 @@ function wrappedPath(call: ts.CallExpression, inner: string, scope: PathScope, d
   const found = ts.isIdentifier(call.expression) ? functionOf(scope, name) : null;
   const param = found?.fn.parameters[0]?.name;
   if (found && found.fn.body && param && ts.isIdentifier(param)) {
-    const out = evaluateBody(found.fn.body, found.scope, depth + 1, { ...env, bindings: new Map([[param.text, inner]]) });
+    const out = evaluateBody(found.fn.body, found.scope, depth + 1, { ...env, bindings: new Map([[param.text, inner]]) }, evaluatePath);
     if (out !== null && out.startsWith('/')) return out;
   }
   const prefix = env.wrappers?.[name];
   return prefix === undefined ? inner : joinPath(prefix.replace(/\/+$/, ''), inner);
 }
 
+/** The key of an object member: a name, a quoted or numeric key, or a computed key that evaluates to a string. */
+function memberKey(name: ts.PropertyName, scope: PathScope, depth: number, env: PathEnv): string | null {
+  if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNoSubstitutionTemplateLiteral(name) || ts.isNumericLiteral(name)) return name.text;
+  return ts.isComputedPropertyName(name) ? evaluatePath(name.expression, scope, depth + 1, env) : null;
+}
+
 /**
- * A path expression as the address it serves, or null. It reads a literal, `PATHS.key` of a
- * vocabulary object, a constant, a template, a `+` join, a `?:` on a string comparison, and a
- * one-argument wrapper call such as `localized('/hot')`, in this file or in the module that a name
- * is imported from. A wrapper is read only when its argument is an address (starts with `/`).
+ * The members of an object literal, such as a path vocabulary: plain, quoted and computed keys,
+ * and the spread of another object. A member whose key or value does not evaluate is left out.
+ */
+function objectVocabulary(node: ts.ObjectLiteralExpression, scope: PathScope, depth: number, env: PathEnv): Map<string, ScanValue> {
+  const members = new Map<string, ScanValue>();
+  for (const member of node.properties) {
+    if (ts.isSpreadAssignment(member)) {
+      const spread = evaluateValue(member.expression, scope, depth + 1, env);
+      if (isMembers(spread)) for (const [key, value] of spread) members.set(key, value);
+    } else if (ts.isPropertyAssignment(member)) {
+      const key = memberKey(member.name, scope, depth, env);
+      const value = key === null ? null : evaluateValue(member.initializer, scope, depth + 1, env);
+      if (key !== null && value !== null) members.set(key, value);
+    }
+  }
+  return members;
+}
+
+/** The elements of an array literal, with each spread of a list expanded. Null when one does not evaluate. */
+function listOf(elements: readonly ts.Expression[], scope: PathScope, depth: number, env: PathEnv): ScanValue[] | null {
+  const out: ScanValue[] = [];
+  for (const element of elements) {
+    const spread = ts.isSpreadElement(element);
+    const value = evaluateValue(spread ? element.expression : element, scope, depth + 1, env);
+    if (value === null || (spread && !isList(value))) return null;
+    if (isList(value) && spread) out.push(...value);
+    else out.push(value);
+  }
+  return out;
+}
+
+/** The `[key, value]` pairs of a list as members, as `Object.fromEntries` and `new Map` take them. */
+function entriesOf(value: ScanValue | null): ReadonlyMap<string, ScanValue> | null {
+  if (isMembers(value)) return value;
+  if (!isList(value)) return null;
+  const members = new Map<string, ScanValue>();
+  for (const pair of value) {
+    const [key, member] = isList(pair) ? pair : [];
+    if (typeof key !== 'string' || member === undefined) return null;
+    members.set(key, member);
+  }
+  return members;
+}
+
+/** `list.map(cb)`: the callback body read once per element, with its first parameter bound to the element. */
+function mapped(list: ts.Expression, callback: ts.Expression, scope: PathScope, depth: number, env: PathEnv): ScanValue[] | null {
+  const elements = evaluateValue(list, scope, depth + 1, env);
+  const inline = ts.isArrowFunction(callback) || ts.isFunctionExpression(callback);
+  const found = inline ? { fn: callback, scope } : ts.isIdentifier(callback) ? functionOf(scope, callback.text) : null;
+  const param = found?.fn.parameters[0]?.name;
+  if (!isList(elements) || !found?.fn.body || !param || !ts.isIdentifier(param)) return null;
+  // An inline callback still sees the bindings of the body around it.
+  const outer = inline ? [...(env.bindings ?? [])] : [];
+  const out: ScanValue[] = [];
+  for (const element of elements) {
+    const value = evaluateBody(found.fn.body, found.scope, depth + 1, { ...env, bindings: new Map([...outer, [param.text, element]]) }, evaluateValue);
+    if (value === null) return null;
+    out.push(value);
+  }
+  return out;
+}
+
+/** `new Map(pairs)` as its members, or null for any other expression. */
+function newMap(node: ts.Expression, scope: PathScope, depth: number, env: PathEnv): ReadonlyMap<string, ScanValue> | null {
+  while (ts.isParenthesizedExpression(node)) node = node.expression;
+  if (!ts.isNewExpression(node) || !ts.isIdentifier(node.expression) || node.expression.text !== 'Map') return null;
+  const [pairs] = node.arguments ?? [];
+  return pairs === undefined ? new Map() : entriesOf(evaluateValue(pairs, scope, depth + 1, env));
+}
+
+/**
+ * The list or object calls the scan reads: `list.map(cb)`, `Object.keys`, `Object.values`,
+ * `Object.fromEntries`, and `.keys()` and `.values()` of a `new Map(...)`. Undefined for any other call.
+ */
+function collectionCall(node: ts.CallExpression, scope: PathScope, depth: number, env: PathEnv): ScanValue | null | undefined {
+  const callee = node.expression;
+  if (!ts.isPropertyAccessExpression(callee)) return undefined;
+  const method = callee.name.text;
+  const [first] = node.arguments;
+  if (ts.isIdentifier(callee.expression) && callee.expression.text === 'Object') {
+    if (first === undefined || node.arguments.length !== 1) return undefined;
+    const owner = evaluateValue(first, scope, depth + 1, env);
+    if (method === 'fromEntries') return entriesOf(owner);
+    if (method === 'keys') return isMembers(owner) ? [...owner.keys()] : null;
+    if (method === 'values') return isMembers(owner) ? [...owner.values()] : null;
+    return undefined;
+  }
+  if (method === 'map' && first !== undefined && node.arguments.length === 1) return mapped(callee.expression, first, scope, depth, env);
+  if ((method === 'keys' || method === 'values') && node.arguments.length === 0) {
+    const map = newMap(callee.expression, scope, depth, env);
+    if (map === null) return undefined;
+    return method === 'keys' ? [...map.keys()] : [...map.values()];
+  }
+  return undefined;
+}
+
+/**
+ * A route expression as a value: a string, a list or an object. It reads a name, `ROUTES.a.b` and
+ * `ROUTES['k']`, an array literal with spreads, an object literal, and the calls of `collectionCall`.
+ * Every other expression is a path (`evaluatePath`). Nothing is run: a callback body is read with
+ * its parameter bound to each element.
+ */
+export function evaluateValue(node: ts.Node | null | undefined, scope: PathScope, depth = 0, env: PathEnv = {}): ScanValue | null {
+  if (!node || depth > MAX_HOPS * 4) return null;
+  if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) return evaluateValue(node.expression, scope, depth + 1, env);
+  if (ts.isIdentifier(node)) {
+    const bound = env.bindings?.get(node.text);
+    if (bound !== undefined) return bound;
+    const declared = declarationOf(scope, node.text);
+    return declared ? evaluateValue(declared.expression, declared.scope, depth + 1, env) : null;
+  }
+  if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+    const key = ts.isPropertyAccessExpression(node) ? node.name.text : evaluatePath(node.argumentExpression, scope, depth + 1, env);
+    const owner = key === null ? null : evaluateValue(node.expression, scope, depth + 1, env);
+    return key !== null && isMembers(owner) ? (owner.get(key) ?? null) : null;
+  }
+  if (ts.isArrayLiteralExpression(node)) return listOf(node.elements, scope, depth, env);
+  if (ts.isObjectLiteralExpression(node)) return objectVocabulary(node, scope, depth, env);
+  if (ts.isCallExpression(node)) {
+    const collection = collectionCall(node, scope, depth, env);
+    if (collection !== undefined) return collection;
+  }
+  // Same depth: evaluatePath hands back only the kinds read above, so this cannot loop.
+  return evaluatePath(node, scope, depth, env);
+}
+
+/**
+ * A path expression as the address it serves, or null. It reads a literal, a name or a member
+ * that `evaluateValue` reads to a string, a template, a `+` join, a `?:` on a string comparison,
+ * and a one-argument wrapper call such as `localized('/hot')`, in this file or in the module that
+ * a name is imported from. A wrapper is read only when its argument is an address (starts with `/`).
  */
 export function evaluatePath(node: ts.Node | null | undefined, scope: PathScope, depth = 0, env: PathEnv = {}): string | null {
   if (!node || depth > MAX_HOPS * 4) return null;
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
   if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) return evaluatePath(node.expression, scope, depth + 1, env);
-  if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression)) {
-    return vocabularyOf(scope, node.expression.text)?.get(node.name.text) ?? null;
-  }
-  if (ts.isIdentifier(node)) {
-    const bound = env.bindings?.get(node.text);
-    if (bound !== undefined) return bound;
-    const declared = declarationOf(scope, node.text);
-    return declared ? evaluatePath(declared.expression, declared.scope, depth + 1, env) : null;
+  if (ts.isIdentifier(node) || ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+    const value = evaluateValue(node, scope, depth, env);
+    return typeof value === 'string' ? value : null;
   }
   if (ts.isTemplateExpression(node)) {
     let out = node.head.text;
@@ -431,11 +536,26 @@ function joinPath(prefix: string, path: string): string {
  */
 export function routeRows(sf: ts.SourceFile, scope: PathScope = fileScope(sf), env: PathEnv = {}): RouteRow[] {
   const rows: RouteRow[] = [];
-  const push = (pathNode: ts.Node | null, component: string | null, pageName: string | null, prefix: string, at: PathScope = scope): void => {
-    const raw = evaluatePath(pathNode, at, 0, env);
+  const pushValue = (raw: string | null, source: string, component: string | null, pageName: string | null, prefix: string): void => {
     if (raw === '*') return;
     const path = raw === null ? null : joinPath(prefix, raw);
-    rows.push({ path, component, pageName, source: pathNode ? pathNode.getText(pathNode.getSourceFile()) : '<no path>', dynamic: path === null ? false : isDynamicPath(path) });
+    rows.push({ path, component, pageName, source, dynamic: path === null ? false : isDynamicPath(path) });
+  };
+  const sourceOf = (node: ts.Node | null): string => (node ? node.getText(node.getSourceFile()) : '<no path>');
+  const push = (pathNode: ts.Node | null, component: string | null, pageName: string | null, prefix: string): void => {
+    pushValue(evaluatePath(pathNode, scope, 0, env), sourceOf(pathNode), component, pageName, prefix);
+  };
+  // A list of paths gives one row per path. Any other value gives one row, unresolved unless it is a path outside a spread.
+  const pushPaths = (pathNode: ts.Node | null, component: string | null, at: PathScope, spread = false): void => {
+    const value = evaluateValue(pathNode, at, 0, env);
+    if (isList(value) && value.every((one): one is string => typeof one === 'string')) for (const one of value) pushValue(one, sourceOf(pathNode), component, null, '');
+    else pushValue(typeof value === 'string' && !spread ? value : null, sourceOf(pathNode), component, null, '');
+  };
+  const pushElements = (elements: readonly ts.Expression[], component: string | null, at: PathScope): void => {
+    for (const one of elements) {
+      if (ts.isSpreadElement(one)) pushPaths(one.expression, component, at, true);
+      else pushPaths(one, component, at);
+    }
   };
   const visit = (node: ts.Node): void => {
     // The framework form: `<group>.page(path, 'page/name')`.
@@ -458,9 +578,9 @@ export function routeRows(sf: ts.SourceFile, scope: PathScope = fileScope(sf), e
       const pathNode = attributes.get('path') ?? null;
       const declared = pathNode && ts.isIdentifier(pathNode) ? declarationOf(scope, pathNode.text) : null;
       // A router takes an array of paths too: one row per element, read in the file that declares the array.
-      if (declared && ts.isArrayLiteralExpression(declared.expression)) for (const one of declared.expression.elements) push(one, component, null, '', declared.scope);
-      else if (pathNode && ts.isArrayLiteralExpression(pathNode)) for (const one of pathNode.elements) push(one, component, null, '');
-      else push(pathNode, component, null, '');
+      if (declared && ts.isArrayLiteralExpression(declared.expression)) pushElements(declared.expression.elements, component, declared.scope);
+      else if (pathNode && ts.isArrayLiteralExpression(pathNode)) pushElements(pathNode.elements, component, scope);
+      else pushPaths(pathNode, component, scope);
     }
     ts.forEachChild(node, visit);
   };
@@ -498,6 +618,34 @@ function jsxTagsIn(node: ts.Node): Set<string> {
   return found;
 }
 
+/** The names an attribute expression chooses between: a bare name, both branches of `?:`, both sides of `&&` and `||`. */
+function chosenNames(node: ts.Expression, found: Set<string>): void {
+  if (ts.isParenthesizedExpression(node)) chosenNames(node.expression, found);
+  else if (ts.isIdentifier(node)) found.add(node.text);
+  else if (ts.isConditionalExpression(node)) {
+    chosenNames(node.whenTrue, found);
+    chosenNames(node.whenFalse, found);
+  } else if (ts.isBinaryExpression(node) && (node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken || node.operatorToken.kind === ts.SyntaxKind.BarBarToken)) {
+    chosenNames(node.left, found);
+    chosenNames(node.right, found);
+  }
+}
+
+/**
+ * The component names in the JSX attribute expressions under a node, as in
+ * `<Dynamic component={wide ? Wide : Narrow} />`. A name that starts lowercase is a value, as JSX
+ * reads a lowercase tag as an intrinsic element.
+ */
+function jsxAttributeNamesIn(node: ts.Node): Set<string> {
+  const found = new Set<string>();
+  const visit = (child: ts.Node): void => {
+    if (ts.isJsxAttribute(child) && child.initializer && ts.isJsxExpression(child.initializer) && child.initializer.expression) chosenNames(child.initializer.expression, found);
+    ts.forEachChild(child, visit);
+  };
+  visit(node);
+  return new Set([...found].filter((name) => /^[A-Z]/.test(name)));
+}
+
 /** The local constants and function declarations of one file, by name: what a row's component can be. */
 function localDeclarations(sf: ts.SourceFile): Map<string, ts.Node> {
   const found = new Map<string, ts.Node>(localConstants(sf));
@@ -520,8 +668,8 @@ function localCalleesIn(node: ts.Node, locals: ReadonlyMap<string, ts.Node>): Se
 
 /**
  * The page modules a JSX row's component draws. An imported component is its file. A local
- * constant or function is followed to the imported components its JSX mounts, and through the
- * local helpers it calls, up to `MAX_HOPS` hops.
+ * constant or function is followed to the imported components its JSX mounts or chooses in a JSX
+ * attribute, and through the local helpers it calls, up to `MAX_HOPS` hops.
  */
 export function componentPages(component: string | null, sf: ts.SourceFile, resolve: (specifier: string) => string | null, seen = new Set<string>(), depth = 0): string[] {
   if (component === null || seen.has(component) || depth > MAX_HOPS) return [];
@@ -536,7 +684,7 @@ export function componentPages(component: string | null, sf: ts.SourceFile, reso
   const declaration = locals.get(component);
   if (!declaration) return [];
   const pages: string[] = [];
-  for (const name of new Set([...jsxTagsIn(declaration), ...localCalleesIn(declaration, locals)])) {
+  for (const name of new Set([...jsxTagsIn(declaration), ...jsxAttributeNamesIn(declaration), ...localCalleesIn(declaration, locals)])) {
     if (name === component) continue;
     pages.push(...componentPages(name, sf, resolve, seen, depth + 1));
   }

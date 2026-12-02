@@ -1,18 +1,14 @@
 import {
-  EXTENSION_PREFIX,
   SUBCOMMANDS,
-  extensionNames,
-  extensionTargets,
-  loadExtensions,
   qaCommand,
   qaProvider
-} from "./chunk-GIEIWPMN.js";
+} from "./chunk-SNDZLC7B.js";
 import {
   createStatesCommand
-} from "./chunk-WJ4Y4PIX.js";
+} from "./chunk-7LNSZJZB.js";
 import {
   QA_TARGETS
-} from "./chunk-IVS4OOQ5.js";
+} from "./chunk-6MUZHHCR.js";
 import {
   BOTFATHER,
   BOT_STORE_DIR,
@@ -39,9 +35,15 @@ import {
   validateAnchor
 } from "./chunk-53M6IOKX.js";
 import {
+  EXTENSION_PREFIX,
+  extensionNames,
+  extensionTargets,
+  loadExtensions
+} from "./chunk-3LQSTEGZ.js";
+import {
   createPlaywrightTarget,
   createTargetRegistry
-} from "./chunk-N736V2LB.js";
+} from "./chunk-BTJG7GLD.js";
 import {
   CONSENT_DIR,
   computeManifest,
@@ -55,11 +57,11 @@ import {
 } from "./chunk-N6G3DBRC.js";
 import "./chunk-62VIRJ2H.js";
 import "./chunk-ZYIHPZ3V.js";
-import "./chunk-PJ4EVPMV.js";
-import "./chunk-4NVXHDDA.js";
-import "./chunk-FBFYFI2Z.js";
-import "./chunk-BPOUYCDS.js";
-import "./chunk-XCKU4A2P.js";
+import "./chunk-HXQRD5JA.js";
+import "./chunk-FY74G34G.js";
+import "./chunk-CWV3YPXB.js";
+import "./chunk-ED54ZHZU.js";
+import "./chunk-KZAMMESH.js";
 import "./chunk-YKX37RJG.js";
 import "./chunk-I52564IV.js";
 import "./chunk-I4K4P4GZ.js";
@@ -70,12 +72,12 @@ import {
   qaConfigOf,
   scoreConfig,
   withAppPaths
-} from "./chunk-X6J22AIF.js";
+} from "./chunk-DMQDIH5J.js";
 import "./chunk-2ZWT4EZS.js";
 import "./chunk-5BUZECXG.js";
-import "./chunk-ZRBKWAMJ.js";
-import "./chunk-OSGSGOS2.js";
-import "./chunk-FA2UE7YP.js";
+import "./chunk-5TBCPPD3.js";
+import "./chunk-LV2MQDBY.js";
+import "./chunk-C4NPSQOA.js";
 import "./chunk-42WWWMVO.js";
 import "./chunk-277Y4WQJ.js";
 import {

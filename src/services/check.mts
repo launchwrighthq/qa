@@ -1,23 +1,41 @@
 // The rules of `lw qa check` (spec 2.14, 2.11.5, 2.6): C1 and C4 from the state scan, C3 on the
 // client roots, S1 on the world and feature files, the `waitForTimeout` ban in project QA files,
-// and S3, the scan of the production client build for the dev-only marker.
+// and S3, the scan of the production client build for the dev-only marker. An extension adds rules.
 import { readdir, readFile } from 'node:fs/promises';
 import { basename, join, posix, relative, sep } from 'node:path';
 import { LaunchwrightError } from '../kernel/index.mts';
 import { pathKind, readTextOrNull } from '../kernel/services/fs.mts';
 import type { QaConfig } from '../config.mts';
 import { QA_DEV_MARKER } from '../states-host/names.mts';
-import { stateFindings } from '../states/services/check.mts';
+import { c1Findings, c4Findings } from '../states/services/check.mts';
+import { scanStates, type StatesScan } from '../states/services/project.mts';
 import { readTree } from '../states/services/scan.mts';
-import { FEATURE_SUFFIX, featuresWithoutWorld, WORLD_SUFFIX, worldLintFindings } from '../world/services/discover.mts';
+import { FEATURE_SUFFIX, featuresWithoutWorld, loadRegistry, WORLD_SUFFIX, worldLintFindings } from '../world/services/discover.mts';
+import type { WorldRegistry } from '../world/services/types.mts';
 
 /** One finding. The command prints it as `<rule> <file>:<line> <message>`. */
 export interface CheckFinding {
-  rule: 'C1' | 'C3' | 'C4' | 'S1' | 'S3' | 'wait';
+  /** A built-in rule (`C1`, `C3`, `C4`, `S1`, `S3`, `wait`) or the name of an extension rule. */
+  rule: string;
   file: string;
   /** 1-based. 0 for a finding about a whole file or folder. */
   line: number;
   message: string;
+}
+
+/** What a check rule of an extension gets. */
+export interface CheckRuleContext {
+  root: string;
+  config: QaConfig;
+  world: WorldRegistry;
+  scan: StatesScan;
+}
+
+/** A check rule of an extension. Each finding it gives carries the rule name. */
+export interface CheckRule {
+  /** `<prefix>:<rule>`, for example `device:no-raw-adb`. */
+  readonly name: string;
+  run(ctx: CheckRuleContext): readonly Omit<CheckFinding, 'rule'>[] | Promise<readonly Omit<CheckFinding, 'rule'>[]>;
 }
 
 /** The C3 patterns: a component reads the persona parameter or branches on a QA flag. */
@@ -203,16 +221,31 @@ export async function bundleFindings(root: string, buildDirs: readonly string[],
 
 export interface CheckOptions {
   root: string;
-  qa: Pick<QaConfig, 'clientRoots' | 'typeRoots' | 'routeTables' | 'reportDir' | 'buildDirs'>;
+  qa: QaConfig;
   /** The time stamp of the state scan. */
   generated: string;
   /** A missing build folder is a finding. */
   requireBuild: boolean;
+  /** The rules of the extensions. */
+  rules?: readonly CheckRule[];
+}
+
+/** The findings of the extension rules. The world files load only when a rule exists. */
+async function ruleFindings(o: CheckOptions, scan: StatesScan): Promise<CheckFinding[]> {
+  const rules = o.rules ?? [];
+  if (rules.length === 0) return [];
+  const ctx: CheckRuleContext = { root: o.root, config: o.qa, world: await loadRegistry(o.root), scan };
+  const out: CheckFinding[] = [];
+  for (const rule of rules) {
+    for (const f of await rule.run(ctx)) out.push({ rule: rule.name, file: f.file, line: f.line, message: f.message });
+  }
+  return out;
 }
 
 /** Every finding of `lw qa check`, sorted by rule, file and line. */
 export async function runChecks(o: CheckOptions): Promise<CheckFinding[]> {
-  const states: CheckFinding[] = stateFindings(o.root, o.qa, o.generated).map((f) => ({
+  const scan = scanStates(o.root, o.qa, o.generated);
+  const states: CheckFinding[] = [...c1Findings(scan.inventory, scan.problems), ...c4Findings(scan.inventory)].map((f) => ({
     rule: f.rule,
     file: f.file,
     line: f.line,
@@ -224,6 +257,7 @@ export async function runChecks(o: CheckOptions): Promise<CheckFinding[]> {
     ...(await worldFindings(o.root)),
     ...(await projectWaitFindings(o.root, o.qa.reportDir)),
     ...(await bundleFindings(o.root, o.qa.buildDirs, o.requireBuild)),
+    ...(await ruleFindings(o, scan)),
   ];
   return all.sort((a, b) => a.rule.localeCompare(b.rule) || a.file.localeCompare(b.file) || a.line - b.line);
 }

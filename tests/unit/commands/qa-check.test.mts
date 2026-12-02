@@ -2,6 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { tmpDir } from '../../../src/kernel/testing/index.mts';
 import { describe, expect, it } from 'vitest';
+import type { QaExtension } from '../../../src/commands/extensions.mts';
 import { qaCommand } from '../../../src/commands/qa.command.mts';
 
 async function project(files: Record<string, string>): Promise<string> {
@@ -63,6 +64,15 @@ describe('lw qa check', () => {
     const { code, err } = await lw(['check'], root);
     expect(code).toBe(1);
     expect(err.join('\n')).toContain('qa.states.root');
+  });
+
+  it('exits 1 with qa.check.rule and the rule name when an extension rule throws', async () => {
+    const root = await project(CLEAN);
+    const err: string[] = [];
+    const broken: QaExtension = { name: 'qa-device', checks: () => [{ name: 'device:broken', run: () => { throw new Error('no adb'); } }] };
+    const code = await qaCommand.run(['check'], { cwd: root, out: () => {}, err: (l) => err.push(l), config: {}, extensions: [broken] });
+    expect(code).toBe(1);
+    expect(err).toEqual(['lw qa check: The rule device:broken failed: no adb. Fix the rule in its extension. (qa.check.rule)']);
   });
 
   it('exits 2 on an unknown argument', async () => {

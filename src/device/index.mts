@@ -21,7 +21,7 @@ export {
   withDevice,
 } from './config.mts';
 export { qaDeviceProvider } from './provider.mts';
-export { type DeviceAccess, type DeviceKind, deviceKind, deviceKindNames, registerDeviceKind } from './services/device-kinds.mts';
+export { type DeviceAccess, type DeviceKind, deviceKind, deviceKindNames, deviceKindSources, registerDeviceKind } from './services/device-kinds.mts';
 export { collectDoctor, type DoctorCheck, formatDoctor } from './services/doctor.mts';
 export { qaExtension } from './services/extension.mts';
 export type { DeviceClock, DeviceDeps, ProcessResult, ProcessRunner, RunningProcess, SocketFactory, SocketLike, StartOptions } from './services/process.mts';

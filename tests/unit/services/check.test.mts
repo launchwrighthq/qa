@@ -7,6 +7,8 @@ import {
   bundleFindings,
   C3_PATTERNS,
   c3Findings,
+  type CheckRule,
+  type CheckRuleContext,
   findingLine,
   isQaFile,
   projectWaitFindings,
@@ -169,5 +171,38 @@ describe('runChecks', () => {
       ['wait', 'qa/members.world.mts', 2],
     ]);
     expect(findingLine(findings[0]!)).toMatch(/^C1 apps\/client\/src\/menu\.ts:1 MenuPhase is neither an input nor an output/);
+  });
+});
+
+describe('runChecks with extension rules', () => {
+  const qa = qaConfigOf({});
+
+  it('stamps each finding of a rule with the rule name and sorts it with the built-in findings', async () => {
+    const root = await project({
+      'apps/api/src/routes.mts': ROUTES,
+      'apps/client/src/pages/home.page.tsx': HOME,
+      'apps/client/src/menu.ts': "export type MenuPhase = 'idle' | 'busy';\n",
+    });
+    const rule: CheckRule = { name: 'device:no-raw-adb', run: () => [{ file: 'qa/device.mts', line: 3, message: 'calls adb directly' }] };
+    const findings = await runChecks({ root, qa, generated: GENERATED, requireBuild: false, rules: [rule] });
+    expect(findings.map(findingLine)).toEqual([expect.stringMatching(/^C1 apps\/client\/src\/menu\.ts:1 /), 'device:no-raw-adb qa/device.mts:3 calls adb directly']);
+  });
+
+  it('gives a rule the project root, the qa config, the world registry and the state scan', async () => {
+    const root = await project({ 'apps/api/src/routes.mts': ROUTES, 'apps/client/src/pages/home.page.tsx': HOME, 'qa/members.world.mts': WORLD });
+    const seen: CheckRuleContext[] = [];
+    const rule: CheckRule = {
+      name: 'probe:context',
+      run: (ctx) => {
+        seen.push(ctx);
+        return [];
+      },
+    };
+    expect(await runChecks({ root, qa, generated: GENERATED, requireBuild: false, rules: [rule] })).toEqual([]);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.root).toBe(root);
+    expect(seen[0]?.config).toBe(qa);
+    expect(seen[0]?.world.personas.map((p) => p.id)).toEqual(['member']);
+    expect(seen[0]?.scan.inventory.unions).toEqual([]);
   });
 });

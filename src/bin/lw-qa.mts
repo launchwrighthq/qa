@@ -29,17 +29,27 @@ function flushed(stream: NodeJS.WriteStream): Promise<void> {
   });
 }
 
-const cwd = process.cwd();
-const code = await qaCommand.run(process.argv.slice(2), {
-  cwd,
-  out: (line) => process.stdout.write(`${line}\n`),
-  err: (line) => process.stderr.write(`${line}\n`),
-  config: loadSections(cwd),
-  env: process.env.LW_ENV ?? 'local',
-  processEnv: process.env,
-  commandName: 'lw-qa',
-  extensions: [deviceExtension, intakeExtension],
-});
+/** Runs the command. A coded error, such as an extension that does not load, prints its code and gives exit 2. */
+async function run(cwd: string): Promise<number> {
+  try {
+    return await qaCommand.run(process.argv.slice(2), {
+      cwd,
+      out: (line) => process.stdout.write(`${line}\n`),
+      err: (line) => process.stderr.write(`${line}\n`),
+      config: loadSections(cwd),
+      env: process.env.LW_ENV ?? 'local',
+      processEnv: process.env,
+      commandName: 'lw-qa',
+      extensions: [deviceExtension, intakeExtension],
+    });
+  } catch (err) {
+    if (!isCodedError(err)) throw err;
+    process.stderr.write(`lw-qa: ${err.message} [${err.code}]\n`);
+    return 2;
+  }
+}
+
+const code = await run(process.cwd());
 process.exitCode = code;
 await Promise.all([flushed(process.stdout), flushed(process.stderr)]);
 // The exit after the flush ends a command that left a handle open, such as a client socket. A

@@ -115,9 +115,10 @@ function planCmd(args: Flags, opts: QaCommandOptions, config: QaConfig, generate
   return 0;
 }
 
-/** The dismiss list and the overlay wait of `qa.paths`. */
+/** The dismiss list, the overlay wait and the app shell of `qa.paths`. */
 function overlayRule(config: QaConfig): OverlayRule {
-  return { dismiss: dismissEntries(config.paths.dismiss), overlayWaitMs: config.paths.overlayWaitMs };
+  const { dismiss, overlayWaitMs, shell } = config.paths;
+  return { dismiss: dismissEntries(dismiss), overlayWaitMs, ...(shell === undefined ? {} : { shell }) };
 }
 
 /** The persona of `qa.paths.fixture`, or null to run as the target's own reader. */

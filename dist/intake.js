@@ -1,4 +1,8 @@
 import {
+  FAKE_INTAKE_ITEMS,
+  FakeIntakeDriver
+} from "./chunk-FI33MU4L.js";
+import {
   isGithubMediaHost,
   isGithubUpload,
   mediaLinks,
@@ -10,6 +14,10 @@ import {
   mimeOf,
   sniffMime
 } from "./chunk-HVRFRQJC.js";
+import {
+  QA_INTAKE_CAPABILITIES,
+  QA_INTAKE_SPEC_VERSION
+} from "./chunk-K3F4HTKJ.js";
 import {
   INTAKE_DRIVERS,
   JOIN_GAP_MS,
@@ -26,39 +34,35 @@ import {
   stageBatch,
   writeCursor,
   writeProposal
-} from "./chunk-AU2PUEFB.js";
+} from "./chunk-OBD237IK.js";
 import {
-  FAKE_INTAKE_ITEMS,
-  FakeIntakeDriver
-} from "./chunk-FI33MU4L.js";
-import {
-  QA_INTAKE_CAPABILITIES,
-  QA_INTAKE_SPEC_VERSION
-} from "./chunk-K3F4HTKJ.js";
-import "./chunk-GIEIWPMN.js";
-import "./chunk-WJ4Y4PIX.js";
-import "./chunk-IVS4OOQ5.js";
+  qaExtension
+} from "./chunk-HCMQJE4J.js";
+import "./chunk-SNDZLC7B.js";
+import "./chunk-7LNSZJZB.js";
+import "./chunk-6MUZHHCR.js";
 import "./chunk-W4O3YTED.js";
 import "./chunk-53M6IOKX.js";
-import "./chunk-N736V2LB.js";
+import "./chunk-3LQSTEGZ.js";
+import "./chunk-BTJG7GLD.js";
 import "./chunk-N6G3DBRC.js";
 import "./chunk-62VIRJ2H.js";
 import "./chunk-ZYIHPZ3V.js";
-import "./chunk-PJ4EVPMV.js";
-import "./chunk-4NVXHDDA.js";
-import "./chunk-FBFYFI2Z.js";
-import "./chunk-BPOUYCDS.js";
-import "./chunk-XCKU4A2P.js";
+import "./chunk-HXQRD5JA.js";
+import "./chunk-FY74G34G.js";
+import "./chunk-CWV3YPXB.js";
+import "./chunk-ED54ZHZU.js";
+import "./chunk-KZAMMESH.js";
 import "./chunk-YKX37RJG.js";
 import "./chunk-I52564IV.js";
 import "./chunk-I4K4P4GZ.js";
 import "./chunk-YDFQPHPI.js";
-import "./chunk-X6J22AIF.js";
+import "./chunk-DMQDIH5J.js";
 import "./chunk-2ZWT4EZS.js";
 import "./chunk-5BUZECXG.js";
-import "./chunk-ZRBKWAMJ.js";
-import "./chunk-OSGSGOS2.js";
-import "./chunk-FA2UE7YP.js";
+import "./chunk-5TBCPPD3.js";
+import "./chunk-LV2MQDBY.js";
+import "./chunk-C4NPSQOA.js";
 import "./chunk-42WWWMVO.js";
 import "./chunk-277Y4WQJ.js";
 import {
@@ -100,12 +104,6 @@ var qaIntakeProvider = provider({
     });
   }
 });
-
-// src/intake/services/extension.mts
-var qaExtension = {
-  name: "qa-intake",
-  subcommands: { intake: async () => (await import("./qa-intake-ERJ4HXE5.js")).default }
-};
 export {
   FAKE_INTAKE_ITEMS,
   FakeIntakeDriver,

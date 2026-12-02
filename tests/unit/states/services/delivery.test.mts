@@ -3,7 +3,9 @@ import {
   aliasesFromTsconfig,
   attachRoutes,
   buildRouteMap,
+  componentPages,
   isDynamicPath,
+  moduleScopes,
   normaliseTables,
   resolveSpecifier,
   routeRows,
@@ -255,5 +257,132 @@ export const App = () => (
     expect(routesOf(build({ localized: '/:ignored?' }))?.some(([route]) => String(route).includes('ignored'))).toBe(false);
     expect(isDynamicPath('/:lang?/wheel')).toBe(false);
     expect(isDynamicPath('/:lang?/shelf/:slug')).toBe(true);
+  });
+
+  it('lists both pages that a route component chooses in a JSX attribute, and skips a package component and a lowercase value', () => {
+    const sources: SourceText[] = [
+      { file: 'web/src/pages/wide.tsx', text: 'export const WidePage = () => null;' },
+      { file: 'web/src/pages/narrow.tsx', text: "import { Shelf } from '../shelf';\nexport const NarrowPage = () => <Shelf />;" },
+      { file: 'web/src/pages/admin.tsx', text: 'export const AdminPage = () => null;' },
+      { file: 'web/src/pages/guest.tsx', text: 'export const GuestPage = () => null;' },
+      { file: 'web/src/config.ts', text: 'export const config = { dense: true };' },
+      { file: 'web/src/shelf.tsx', text: "export type ShelfMark = 'empty' | 'full';\nexport interface ShelfProps { mark: ShelfMark }\nexport const Shelf = (p: ShelfProps) => null;" },
+      {
+        file: 'web/src/App.tsx',
+        text: `
+import { Dynamic } from 'solid-js/web';
+import { WidePage } from './pages/wide';
+import { NarrowPage } from './pages/narrow';
+import { AdminPage } from './pages/admin';
+import { GuestPage } from './pages/guest';
+import { config } from './config';
+const Feed = () => {
+  const wide = useWide();
+  return <Dynamic component={wide() ? WidePage : NarrowPage} options={config} />;
+};
+const Gate = (p: { admin: boolean }) => <Dynamic component={(p.admin && AdminPage) || GuestPage} />;
+export const App = () => (
+  <Router>
+    <Route path="/feed" component={Feed} />
+    <Route path="/gate" component={Gate} />
+  </Router>
+);
+`,
+      },
+    ];
+    const app = sources.at(-1) as SourceText;
+    const files = new Set(sources.map((s) => s.file));
+    const resolve = (specifier: string) => resolveSpecifier(app.file, specifier, files);
+    const sf = parseSource(app.file, app.text);
+    expect(componentPages('Feed', sf, resolve)).toEqual(['web/src/pages/wide.tsx', 'web/src/pages/narrow.tsx']);
+    expect(componentPages('Gate', sf, resolve)).toEqual(['web/src/pages/admin.tsx', 'web/src/pages/guest.tsx']);
+
+    const map = buildRouteMap({
+      inventory: analyzeSources({ sources, roots: ['web/src'], generated: GENERATED }).inventory,
+      sources,
+      tables: [{ file: app.file, surface: 'web' }],
+      pageRoots: ['web/src'],
+      generated: GENERATED,
+    });
+    expect(map.tables[0]?.pageless).toEqual([]);
+    expect(map.unions.find((u) => u.union === 'ShelfMark')?.routes.map((r) => [r.route, r.page])).toEqual([['/feed', 'web/src/pages/narrow.tsx']]);
+  });
+
+  it('lists one route per element of a spread of a constant array, a map callback, Object.keys, Object.values, Object.fromEntries and Map keys', () => {
+    const sf = parseSource(
+      'web/src/App.tsx',
+      `
+import { Page } from './page';
+const CATS = ['mystery', 'comedy'] as const;
+const EXTRA = ['/a', '/b'];
+const BY_SLUG = { top: '/top', fresh: '/fresh' };
+const PAIRS = Object.fromEntries(CATS.map((c) => [c, '/p/' + c]));
+function toPath(c: string) { return '/n/' + c; }
+export const App = () => (
+  <Router>
+    <Route path={[...CATS.map((c) => '/c/' + c)]} component={Page} />
+    <Route path={['/', ...EXTRA]} component={Page} />
+    <Route path={[...Object.keys(BY_SLUG).map((k) => \`/k/\${k}\`)]} component={Page} />
+    <Route path={[...Object.values(BY_SLUG)]} component={Page} />
+    <Route path={[...Object.values(PAIRS)]} component={Page} />
+    <Route path={[...new Map(CATS.map((c) => [\`/t/\${c}\`, c])).keys()]} component={Page} />
+    <Route path={CATS.map(toPath)} component={Page} />
+    <Route path={[...unknownList()]} component={Page} />
+  </Router>
+);
+`,
+    );
+    const rows = routeRows(sf);
+    expect(rows.map((r) => r.path)).toEqual([
+      '/c/mystery',
+      '/c/comedy',
+      '/',
+      '/a',
+      '/b',
+      '/k/top',
+      '/k/fresh',
+      '/top',
+      '/fresh',
+      '/p/mystery',
+      '/p/comedy',
+      '/t/mystery',
+      '/t/comedy',
+      '/n/mystery',
+      '/n/comedy',
+      null,
+    ]);
+    expect(rows.at(-1)?.source).toBe('unknownList()');
+  });
+
+  it('reads quoted, computed and spread vocabulary keys, string and nested member access, and leaves a key that does not evaluate unresolved', () => {
+    const sources: SourceText[] = [
+      { file: 'web/src/paths.ts', text: "export const K = 'promo';\nexport const OTHER = { shop: '/shop', 'my-list': '/my-list' } as const;" },
+      {
+        file: 'web/src/App.tsx',
+        text: `
+import { K, OTHER } from './paths';
+const ROUTES = { [K]: '/x', ...OTHER, 'quoted-key': '/q', [missing()]: '/never' };
+const NESTED = { shop: { cart: '/shop/cart' } };
+export const App = () => (
+  <Router>
+    <Route path={ROUTES.promo} component={Page} />
+    <Route path={ROUTES['my-list']} component={Page} />
+    <Route path={ROUTES.shop} component={Page} />
+    <Route path={ROUTES['quoted-key']} component={Page} />
+    <Route path={NESTED.shop.cart} component={Page} />
+    <Route path={[...Object.values(ROUTES)]} component={Page} />
+    <Route path={ROUTES.never} component={Page} />
+  </Router>
+);
+`,
+      },
+    ];
+    const parsed = new Map(sources.map(({ file, text }) => [file, parseSource(file, text)] as const));
+    const files = new Set(parsed.keys());
+    const scopeOf = moduleScopes(parsed, (from, specifier) => resolveSpecifier(from, specifier, files));
+    const app = parsed.get('web/src/App.tsx') as ReturnType<typeof parseSource>;
+    const rows = routeRows(app, scopeOf('web/src/App.tsx') ?? undefined);
+    expect(rows.map((r) => r.path)).toEqual(['/x', '/my-list', '/shop', '/q', '/shop/cart', '/x', '/shop', '/my-list', '/q', null]);
+    expect(rows.at(-1)?.source).toBe('ROUTES.never');
   });
 });

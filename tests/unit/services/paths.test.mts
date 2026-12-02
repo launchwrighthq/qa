@@ -315,13 +315,19 @@ describe('path contract', () => {
     expect(result.targets.find((t) => t.route === '/items/:id')?.error).toMatch(new RegExp(`^the browser closed ${MAX_RESTARTS + 1} times, the last time during `));
   });
 
-  it('reads the overlay keys and the persona of qa.paths', () => {
+  it('reads the overlay keys, the shell and the persona of qa.paths', () => {
     expect(qaConfigOf({}).paths).toEqual({ dismiss: [], overlayWaitMs: 0, fixture: {} });
     const paths = qaConfigOf({ qa: { paths: { dismiss: ['.close', { role: 'button', name: 'Not now' }, { key: 'Escape' }], overlayWaitMs: 2500, fixture: { persona: 'reader' } } } }).paths;
     expect(dismissEntries(paths.dismiss)).toEqual([{ selector: '.close' }, { role: 'button', name: 'Not now' }, { key: 'Escape' }]);
     expect(dismissEntries(paths.dismiss).map(describeDismiss)).toEqual(['selector .close', 'button "Not now"', 'key Escape']);
     expect(paths).toMatchObject({ overlayWaitMs: 2500, fixture: { persona: 'reader' } });
+    expect(qaConfigOf({ qa: { paths: { shell: '#app' } } }).paths.shell).toBe('#app');
     expect(() => qaConfigOf({ qa: { paths: { dismiss: [{ role: 'button' }] } } })).toThrow();
+  });
+
+  it('carries the shell selector into the crawl plan only when it is set', () => {
+    expect(buildCrawlPlan({ slug: 's', leg: 'desktop', surface: 'web', targets: [], shell: '#app' }).shell).toBe('#app');
+    expect('shell' in buildCrawlPlan({ slug: 's', leg: 'desktop', surface: 'web', targets: [] })).toBe(false);
   });
 
   it('ends a crawl whose root does not open with the reason on every target', async () => {

@@ -1,15 +1,190 @@
-import { a as QaSubcommand, P as Provider } from './extensions-CH3LFsFo.cjs';
-export { E as EXTENSION_PREFIX, b as QaCommandOptions, Q as QaExtension, S as SUBCOMMANDS, e as extensionNames, c as extensionTargets, l as loadExtensions, q as qaCommand } from './extensions-CH3LFsFo.cjs';
+import { e as QaSubcommand, P as Provider } from './extensions-CyyO3Mn5.cjs';
+export { C as CheckFinding, f as CheckRuleContext, E as EXTENSION_PREFIX, g as QaCheckRule, h as QaCommandOptions, Q as QaExtension, i as QaReportRule, R as ReportProblem, j as ReportRuleContext, S as SUBCOMMANDS, k as extensionNames, l as extensionTargets, m as loadExtensions, q as qaCommand } from './extensions-CyyO3Mn5.cjs';
 import { C as Clock } from './clock-BUdCJ9bN.cjs';
-import { a as QaTargetRegistry, Q as QaTarget, C as CredentialNeed, A as Act, S as Settle, L as LedgerEntry, O as OpenTargetRegistry } from './contract-B9QWKAsv.cjs';
+import { A as Act, S as Settle, a as QaTargetRegistry, Q as QaTarget, C as CredentialNeed, L as LedgerEntry, O as OpenTargetRegistry } from './contract-B9QWKAsv.cjs';
 export { b as ACT_KINDS, c as ActKind, d as AttachmentKind, e as CONSENT_DIR, f as Capture, g as ConsentGrant, h as ConsentGroup, i as ConsentManifest, j as ConsentRecord, k as ConsentStore, D as DataNeed, E as EvidenceKind, G as GrantChoices, I as INTAKE_DIR, l as Isolation, m as Leg, M as ManifestInput, n as ManifestItem, o as OpenOptions, p as OutwardNeed, P as Provenance, q as QA_TARGET_CAPABILITIES, r as QA_TARGET_SPEC_VERSION, s as QaIssue, t as QaSession, u as QaTargetCapability, R as REPORT_STATUSES, v as ROW_FAILURES, w as RawMedia, x as ReportStatus, y as RowFailure, z as RowResult, B as SessionLogLine, F as SkipReason, H as Surface, T as TargetNeeds, J as TargetReadiness, V as VideoCapture, K as computeManifest, N as credentialNeed, U as diff, W as fileConsentStore, X as grant, Y as manifestHash, Z as missingCredentials, _ as recordGrants } from './contract-B9QWKAsv.cjs';
-import { L as ListenQaApp } from './api-CfQNKfeO.cjs';
-import { Q as QaConfig } from './config-BFq7gLZD.cjs';
-export { L as LegConfig, q as qaConfig, a as qaConfigOf, w as withAppPaths } from './config-BFq7gLZD.cjs';
+import { L as ListenQaApp } from './api-DZQFnxqb.cjs';
+import { Q as QaConfig } from './config-Qde0pS0l.cjs';
+export { L as LegConfig, q as qaConfig, a as qaConfigOf, w as withAppPaths } from './config-Qde0pS0l.cjs';
 export { i as isCodedError } from './errors-DgRPaUlC.cjs';
 export { I as IssueDraft, i as issueMarkdown, l as listIssues, r as readIssue, a as recordDir, b as recordId, w as writeIssue } from './records-91qwneN6.cjs';
 import { z } from 'zod';
-import { T as Token } from './app-KXgbRXYO.cjs';
+import { T as Token } from './types-BNyxx8Kr.cjs';
+import './project-CiLPPCxj.cjs';
+
+/** What a row needs on the QA world before it runs. */
+interface Fixture {
+    /** States to arm on the QA database, then disarm after the run. Empty when nothing is armed. */
+    arm: string[];
+    /** A persona id from the world registry. */
+    persona?: string;
+    /** Fact ids from the world registry. */
+    facts?: string[];
+}
+/** What a row expects. A plain string is the claim with no expected page error. */
+interface ShotExpect {
+    text: string;
+    /** Page errors this row expects, matched as substrings. Any other page error fails the row. */
+    pageErrors?: string[];
+}
+/** One row of the manifest (spec 2.4). */
+interface Shot {
+    /** `<screen>.<state-slug>`, lower case and hyphenated. */
+    id: string;
+    screen: string;
+    state: string;
+    /** The spec section this row checks, digits and dots. */
+    specRef?: string;
+    /** `spec:<path>#<id>`, `commit:<sha>` or `issue:<intake-id>`. At least one. */
+    source: string[];
+    /** Leg names. */
+    legs: string[];
+    /** Relative to the surface base: `/store`, never `<base>/store`. */
+    route: string;
+    fixture: Fixture;
+    act?: Act[];
+    /** Record a video for this row even when it has no `act`. */
+    video?: boolean;
+    settle: Settle;
+    expect: string | ShotExpect;
+}
+/** A manifest: the plan of one report. */
+interface Manifest {
+    title: string;
+    /** ISO time of the plan. */
+    generated: string;
+    /** The spec path, for a spec pass. */
+    spec?: string;
+    /** The commit range, for a range pass. */
+    range?: string;
+    /** Intake issue ids, for an issue pass. */
+    issues?: string[];
+    commits?: string[];
+    shots: Shot[];
+}
+
+interface PngSize {
+    width: number;
+    height: number;
+}
+/** The pixel size from the IHDR chunk, or null when the bytes are not a PNG header. */
+declare function pngSize(bytes: Uint8Array): PngSize | null;
+
+/** The shortest video that counts as evidence, in seconds (spec 2.11.2). */
+declare const MIN_VIDEO_S = 1;
+
+/** The dimensions of the rubric (spec 2.11). The key of a dimension in the weights and the result. */
+type ScoreDimension = 'findings' | 'console' | 'coverage' | 'evidence' | 'accessibility' | 'performance';
+/** Findings counted by severity. A missing level counts as zero. */
+interface SeverityCounts {
+    critical?: number;
+    high?: number;
+    medium?: number;
+    low?: number;
+}
+/** The per-dimension inputs. A dimension left out is not tested and drops from the average. */
+interface ScoreInput {
+    /** Correctness findings by severity. */
+    findings?: SeverityCounts;
+    /** The count of console and page errors the run saw. */
+    consoleErrors?: number;
+    /** The share of declared states shot at live or mounted, as a fraction 0..1. */
+    coverage?: number;
+    /** The share of planned steps with real evidence and no blank, as a fraction 0..1. */
+    evidence?: number;
+    /** Accessibility findings by severity. */
+    accessibility?: SeverityCounts;
+    /** Performance findings by severity. */
+    performance?: SeverityCounts;
+}
+/** A weight per dimension. The default is tunable through the `weights` argument of `computeScore`. */
+type ScoreWeights = Record<ScoreDimension, number>;
+/** The default weights (spec 2.11). They start from gstack's split and a consumer overrides them. */
+declare const DEFAULT_SCORE_WEIGHTS: ScoreWeights;
+/** The deduction per finding of a start-at-100 dimension (spec 2.11). */
+declare const SEVERITY_DEDUCTION: {
+    readonly critical: 25;
+    readonly high: 15;
+    readonly medium: 8;
+    readonly low: 3;
+};
+/** The result of `computeScore`. */
+interface ScoreResult {
+    /** The weighted 0..100 integer over the tested dimensions. */
+    score: number;
+    /** Each tested dimension with its 0..100 score. An untested dimension is absent. */
+    dimensions: Partial<Record<ScoreDimension, number>>;
+    /** 0..1, the lower of the tested coverage and evidence fractions. Zero when neither is tested. */
+    confidence: number;
+}
+/**
+ * The 0-100 score (spec 2.11). Each dimension scores 0..100, and the result is the weighted average
+ * over the dimensions the input tested: `Σ (score × weight) / Σ tested weights`, 0.5 rounded up.
+ * `weights` overrides any of the default weights.
+ */
+declare function computeScore(input: ScoreInput, weights?: Partial<ScoreWeights>): ScoreResult;
+/** Options for `renderScoreGauge`. The ring colour is config `qa.score.gaugeColor` (spec 2.11). */
+interface GaugeOptions {
+    /** The ring colour. Default: `DEFAULT_GAUGE_COLOR`. */
+    color?: string;
+    /** The track colour behind the ring. */
+    track?: string;
+    /** The square SVG size in pixels. Default 160. */
+    size?: number;
+    /** A short label under the number, for example a confidence word. */
+    label?: string;
+}
+/** The default ring: a solid purple, as the owner asked ("like gstack"). Config `qa.score.gaugeColor` overrides it. */
+declare const DEFAULT_GAUGE_COLOR = "#7c3aed";
+/**
+ * A circular gauge for the score, as a self-contained inline SVG string. The arc length is the score
+ * over 100, the number sits in the centre, and the ring uses `opts.color`, purple by default.
+ */
+declare function renderScoreGauge(score: number, opts?: GaugeOptions): string;
+/** The reader's name of each dimension, in rubric order. */
+declare const SCORE_DIMENSIONS: ReadonlyArray<{
+    dimension: ScoreDimension;
+    label: string;
+}>;
+/** One row of the score breakdown. `score` is null for a dimension the run did not test. */
+interface ScoreRow {
+    dimension: ScoreDimension;
+    label: string;
+    score: number | null;
+    weight: number;
+    counted: boolean;
+    /** What the row reads from, or why it is untested. */
+    note: string;
+}
+/** The breakdown of a result: every dimension with its score, its weight and whether it counted. */
+declare function scoreRows(result: ScoreResult, weights?: Partial<ScoreWeights>, notes?: Partial<Record<ScoreDimension, string>>): ScoreRow[];
+/** The breakdown as an HTML table, so the reader sees which dimensions the number averages. */
+declare function renderScoreBreakdown(rows: readonly ScoreRow[]): string;
+
+/** The severity tags of a finding, from the rubric of spec 2.11. */
+declare const SEVERITIES: readonly ["critical", "high", "medium", "low"];
+type Severity = (typeof SEVERITIES)[number];
+/** One finding line of section 4. */
+interface Finding {
+    /** The 0-based line index in the report. */
+    line: number;
+    status: 'CONFIRMED' | 'SUSPECTED';
+    /** The tag in lower case, or null when the line has none. */
+    tag: string | null;
+    /** The tag when it is a known severity, else null. */
+    severity: Severity | null;
+    claim: string;
+}
+/** The finding lines of `lines[from, to)`, with fenced code left out. */
+declare function parseFindings(lines: readonly string[], from?: number, to?: number): Finding[];
+/** What the score reads: the CONFIRMED findings by severity, and the SUSPECTED count it leaves out. */
+interface FindingTally {
+    confirmed: Required<SeverityCounts>;
+    suspected: number;
+}
+declare function tallyFindings(findings: readonly Finding[]): FindingTally;
+/** The problem text of each finding line with no tag on a CONFIRMED finding, or an unknown tag. */
+declare function findingProblems(findings: readonly Finding[]): string[];
 
 /** The dependencies of a run. A test passes fakes; the command builds the defaults. */
 interface RunDeps {
@@ -59,13 +234,6 @@ declare const qaProvider: Provider;
 declare function extensionOf(mime: string): string;
 /** The media type of an extension, or null. */
 declare function mimeOfExtension(name: string): string | null;
-
-interface PngSize {
-    width: number;
-    height: number;
-}
-/** The pixel size from the IHDR chunk, or null when the bytes are not a PNG header. */
-declare function pngSize(bytes: Uint8Array): PngSize | null;
 
 /** The @username of the BotFather account the lifecycle drives. */
 declare const BOTFATHER = "BotFather";
@@ -262,57 +430,6 @@ declare function commentsFile(dir: string, slug: string): string;
 /** A comment store that writes one JSON file per slug under `dir`. The file holds `{ slug, comments }`. */
 declare function fileCommentStore(dir: string): CommentStore;
 
-/** What a row needs on the QA world before it runs. */
-interface Fixture {
-    /** States to arm on the QA database, then disarm after the run. Empty when nothing is armed. */
-    arm: string[];
-    /** A persona id from the world registry. */
-    persona?: string;
-    /** Fact ids from the world registry. */
-    facts?: string[];
-}
-/** What a row expects. A plain string is the claim with no expected page error. */
-interface ShotExpect {
-    text: string;
-    /** Page errors this row expects, matched as substrings. Any other page error fails the row. */
-    pageErrors?: string[];
-}
-/** One row of the manifest (spec 2.4). */
-interface Shot {
-    /** `<screen>.<state-slug>`, lower case and hyphenated. */
-    id: string;
-    screen: string;
-    state: string;
-    /** The spec section this row checks, digits and dots. */
-    specRef?: string;
-    /** `spec:<path>#<id>`, `commit:<sha>` or `issue:<intake-id>`. At least one. */
-    source: string[];
-    /** Leg names. */
-    legs: string[];
-    /** Relative to the surface base: `/store`, never `<base>/store`. */
-    route: string;
-    fixture: Fixture;
-    act?: Act[];
-    /** Record a video for this row even when it has no `act`. */
-    video?: boolean;
-    settle: Settle;
-    expect: string | ShotExpect;
-}
-/** A manifest: the plan of one report. */
-interface Manifest {
-    title: string;
-    /** ISO time of the plan. */
-    generated: string;
-    /** The spec path, for a spec pass. */
-    spec?: string;
-    /** The commit range, for a range pass. */
-    range?: string;
-    /** Intake issue ids, for an issue pass. */
-    issues?: string[];
-    commits?: string[];
-    shots: Shot[];
-}
-
 /** What the resolver reads: the plan and the ledger of the report the comments sit on. */
 interface ExportContext {
     manifest: Manifest;
@@ -377,94 +494,6 @@ interface CommentServerOptions {
 /** Starts the comment server on 127.0.0.1. Rejects with `qa.comment.listen` when the port is taken. */
 declare function startCommentServer(opts: CommentServerOptions): Promise<CommentServer>;
 
-/** The dimensions of the rubric (spec 2.11). The key of a dimension in the weights and the result. */
-type ScoreDimension = 'findings' | 'console' | 'coverage' | 'evidence' | 'accessibility' | 'performance';
-/** Findings counted by severity. A missing level counts as zero. */
-interface SeverityCounts {
-    critical?: number;
-    high?: number;
-    medium?: number;
-    low?: number;
-}
-/** The per-dimension inputs. A dimension left out is not tested and drops from the average. */
-interface ScoreInput {
-    /** Correctness findings by severity. */
-    findings?: SeverityCounts;
-    /** The count of console and page errors the run saw. */
-    consoleErrors?: number;
-    /** The share of declared states shot at live or mounted, as a fraction 0..1. */
-    coverage?: number;
-    /** The share of planned steps with real evidence and no blank, as a fraction 0..1. */
-    evidence?: number;
-    /** Accessibility findings by severity. */
-    accessibility?: SeverityCounts;
-    /** Performance findings by severity. */
-    performance?: SeverityCounts;
-}
-/** A weight per dimension. The default is tunable through the `weights` argument of `computeScore`. */
-type ScoreWeights = Record<ScoreDimension, number>;
-/** The default weights (spec 2.11). They start from gstack's split and a consumer overrides them. */
-declare const DEFAULT_SCORE_WEIGHTS: ScoreWeights;
-/** The deduction per finding of a start-at-100 dimension (spec 2.11). */
-declare const SEVERITY_DEDUCTION: {
-    readonly critical: 25;
-    readonly high: 15;
-    readonly medium: 8;
-    readonly low: 3;
-};
-/** The result of `computeScore`. */
-interface ScoreResult {
-    /** The weighted 0..100 integer over the tested dimensions. */
-    score: number;
-    /** Each tested dimension with its 0..100 score. An untested dimension is absent. */
-    dimensions: Partial<Record<ScoreDimension, number>>;
-    /** 0..1, the lower of the tested coverage and evidence fractions. Zero when neither is tested. */
-    confidence: number;
-}
-/**
- * The 0-100 score (spec 2.11). Each dimension scores 0..100, and the result is the weighted average
- * over the dimensions the input tested: `Σ (score × weight) / Σ tested weights`, 0.5 rounded up.
- * `weights` overrides any of the default weights.
- */
-declare function computeScore(input: ScoreInput, weights?: Partial<ScoreWeights>): ScoreResult;
-/** Options for `renderScoreGauge`. The ring colour is config `qa.score.gaugeColor` (spec 2.11). */
-interface GaugeOptions {
-    /** The ring colour. Default: `DEFAULT_GAUGE_COLOR`. */
-    color?: string;
-    /** The track colour behind the ring. */
-    track?: string;
-    /** The square SVG size in pixels. Default 160. */
-    size?: number;
-    /** A short label under the number, for example a confidence word. */
-    label?: string;
-}
-/** The default ring: a solid purple, as the owner asked ("like gstack"). Config `qa.score.gaugeColor` overrides it. */
-declare const DEFAULT_GAUGE_COLOR = "#7c3aed";
-/**
- * A circular gauge for the score, as a self-contained inline SVG string. The arc length is the score
- * over 100, the number sits in the centre, and the ring uses `opts.color`, purple by default.
- */
-declare function renderScoreGauge(score: number, opts?: GaugeOptions): string;
-/** The reader's name of each dimension, in rubric order. */
-declare const SCORE_DIMENSIONS: ReadonlyArray<{
-    dimension: ScoreDimension;
-    label: string;
-}>;
-/** One row of the score breakdown. `score` is null for a dimension the run did not test. */
-interface ScoreRow {
-    dimension: ScoreDimension;
-    label: string;
-    score: number | null;
-    weight: number;
-    counted: boolean;
-    /** What the row reads from, or why it is untested. */
-    note: string;
-}
-/** The breakdown of a result: every dimension with its score, its weight and whether it counted. */
-declare function scoreRows(result: ScoreResult, weights?: Partial<ScoreWeights>, notes?: Partial<Record<ScoreDimension, string>>): ScoreRow[];
-/** The breakdown as an HTML table, so the reader sees which dimensions the number averages. */
-declare function renderScoreBreakdown(rows: readonly ScoreRow[]): string;
-
 /** True for a hex colour, a functional colour such as `rgb(124 58 237)`, or a CSS named colour. */
 declare function isCssColor(value: string): boolean;
 /** `qa.score`. A weight left out keeps its default; `DEFAULT_SCORE_WEIGHTS` lists them. */
@@ -481,40 +510,12 @@ declare const scoreConfig: z.ZodObject<{
 }, z.core.$strip>;
 type ScoreConfig = z.infer<typeof scoreConfig>;
 
-/** The severity tags of a finding, from the rubric of spec 2.11. */
-declare const SEVERITIES: readonly ["critical", "high", "medium", "low"];
-type Severity = (typeof SEVERITIES)[number];
-/** One finding line of section 4. */
-interface Finding {
-    /** The 0-based line index in the report. */
-    line: number;
-    status: 'CONFIRMED' | 'SUSPECTED';
-    /** The tag in lower case, or null when the line has none. */
-    tag: string | null;
-    /** The tag when it is a known severity, else null. */
-    severity: Severity | null;
-    claim: string;
-}
-/** The finding lines of `lines[from, to)`, with fenced code left out. */
-declare function parseFindings(lines: readonly string[], from?: number, to?: number): Finding[];
-/** What the score reads: the CONFIRMED findings by severity, and the SUSPECTED count it leaves out. */
-interface FindingTally {
-    confirmed: Required<SeverityCounts>;
-    suspected: number;
-}
-declare function tallyFindings(findings: readonly Finding[]): FindingTally;
-/** The problem text of each finding line with no tag on a CONFIRMED finding, or an unknown tag. */
-declare function findingProblems(findings: readonly Finding[]): string[];
-
 /**
  * Every registered target. `extra` adds targets or replaces a built-in one, for example a fake
  * with scripted routes. The registry key is the name a leg's `target` field uses. The built-in
  * targets read no key of `_config`; the parameter stays for the callers of the earlier signature.
  */
 declare function createTargetRegistry(_config: QaConfig, extra?: Record<string, QaTarget>, clock?: Clock): OpenTargetRegistry;
-
-/** The shortest video that counts as evidence, in seconds (spec 2.11.2). */
-declare const MIN_VIDEO_S = 1;
 
 /** The registered `qa.target` drivers: `app.get(QA_TARGETS).get('playwright')`. Extension modules add theirs at boot. */
 declare const QA_TARGETS: Token<OpenTargetRegistry>;

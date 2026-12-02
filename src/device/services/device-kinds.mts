@@ -22,10 +22,23 @@ export interface DeviceKind {
 }
 
 const kinds = new Map<string, DeviceKind>();
+const sources = new Map<string, string>();
 
-/** Adds or replaces a device kind. A config names it in `qa.device.devices.<name>.kind`. */
-export function registerDeviceKind(name: string, kind: DeviceKind): void {
+/** The source of the built-in kinds. */
+const BUILT_IN = 'qa-device';
+
+/**
+ * Adds or replaces a device kind. A config names it in `qa.device.devices.<name>.kind`. `source`
+ * records the extension that declares the kind. A call without it leaves the record as it is.
+ */
+export function registerDeviceKind(name: string, kind: DeviceKind, source?: string): void {
   kinds.set(name, Object.freeze({ ...kind }));
+  if (source !== undefined) sources.set(name, source);
+}
+
+/** The source of each kind that a source declared, by kind name. */
+export function deviceKindSources(): ReadonlyMap<string, string> {
+  return new Map(sources);
 }
 
 /** The name of every registered kind, sorted. */
@@ -42,9 +55,9 @@ export function deviceKind(kind: string): DeviceKind {
   return found;
 }
 
-registerDeviceKind('android', { access: 'adb', target: 'android-adb' });
-registerDeviceKind('android-emulator', { access: 'adb', target: 'android-emulator', emulator: true });
-registerDeviceKind('ios', { access: 'webkit', target: 'ios-webkit' });
-registerDeviceKind('ios-simulator', { access: 'webkit', target: 'ios-simulator', simulator: true });
-registerDeviceKind('ios-safari', { access: 'webdriver', target: 'browserstack', browser: 'safari' });
-registerDeviceKind('android-chrome', { access: 'webdriver', target: 'browserstack', browser: 'chrome', console: true });
+registerDeviceKind('android', { access: 'adb', target: 'android-adb' }, BUILT_IN);
+registerDeviceKind('android-emulator', { access: 'adb', target: 'android-emulator', emulator: true }, BUILT_IN);
+registerDeviceKind('ios', { access: 'webkit', target: 'ios-webkit' }, BUILT_IN);
+registerDeviceKind('ios-simulator', { access: 'webkit', target: 'ios-simulator', simulator: true }, BUILT_IN);
+registerDeviceKind('ios-safari', { access: 'webdriver', target: 'browserstack', browser: 'safari' }, BUILT_IN);
+registerDeviceKind('android-chrome', { access: 'webdriver', target: 'browserstack', browser: 'chrome', console: true }, BUILT_IN);

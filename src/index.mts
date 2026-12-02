@@ -1,5 +1,7 @@
 // The public API of @launchwrighthq/qa.
-export { EXTENSION_PREFIX, extensionNames, extensionTargets, loadExtensions, type QaExtension } from './commands/extensions.mts';
+export { EXTENSION_PREFIX, extensionNames, extensionTargets, loadExtensions, type QaCheckRule, type QaExtension, type QaReportRule } from './commands/extensions.mts';
+export type { CheckFinding, CheckRuleContext } from './services/check.mts';
+export type { ReportProblem, ReportRuleContext } from './services/report.mts';
 export { qaCommand, type QaCommandOptions, type QaSubcommand, SUBCOMMANDS } from './commands/qa.command.mts';
 export { createStatesCommand } from './commands/qa-states.mts';
 export { type LegConfig, qaConfig, type QaConfig, qaConfigOf, withAppPaths } from './config.mts';

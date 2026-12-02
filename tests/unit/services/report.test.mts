@@ -11,6 +11,8 @@ import {
   loadReport,
   RENDERER_DIR,
   renderReport,
+  type ReportRule,
+  type ReportRuleContext,
   reportScoreInput,
   reportSkeleton,
   scoreReport,
@@ -415,5 +417,41 @@ describe('intakeTarget and withoutIntakeLinks (spec 2.15.4)', () => {
       'reporter media of issue tg-1 stays local and reporter media of issue tg-1 stays local',
       '`[shot](../../.lw/qa/intake/tg-1/assets/01-a.png)`',
     ]);
+  });
+});
+
+describe('report check with extension rules', () => {
+  it('gives each problem of a rule the rule name as its code, after the built-in problems', async () => {
+    const { mdPath } = await fixture();
+    await edit(mdPath, 'Status: passed', 'Status: failed');
+    const rule: ReportRule = { name: 'device:perf', run: () => [{ message: 'no perf trace for row home.guest', row: 'home.guest', leg: 'desktop' }] };
+    expect(await checkReport(mdPath, { rules: [rule] })).toEqual([
+      expect.objectContaining({ code: 'status' }),
+      { code: 'device:perf', message: 'no perf trace for row home.guest', row: 'home.guest', leg: 'desktop' },
+    ]);
+  });
+
+  it('gives a rule the report path, the body of each section by number and the ledger', async () => {
+    const { mdPath, slug } = await fixture();
+    const seen: ReportRuleContext[] = [];
+    const rule: ReportRule = {
+      name: 'probe:context',
+      run: (ctx) => {
+        seen.push(ctx);
+        return [];
+      },
+    };
+    expect(await checkReport(mdPath, { rules: [rule] })).toEqual([]);
+    expect(seen[0]?.file).toBe(mdPath);
+    expect([...(seen[0]?.sections.keys() ?? [])]).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(seen[0]?.sections.get(3)).toContain('Expect: home shows guest');
+    expect(seen[0]?.ledger?.slug).toBe(slug);
+  });
+
+  it('runs the rules of a report whose plan is missing', async () => {
+    const { mdPath, paths } = await fixture();
+    await rm(paths.plan);
+    const rule: ReportRule = { name: 'device:perf', run: () => [{ message: 'no perf trace' }] };
+    expect(codes(await checkReport(mdPath, { rules: [rule] }))).toEqual(['plan', 'device:perf']);
   });
 });

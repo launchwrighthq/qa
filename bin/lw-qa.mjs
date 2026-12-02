@@ -1,9 +1,8 @@
 #!/usr/bin/env node
-// The `lw-qa` launcher. It registers the tsx loader, then runs the TypeScript entry over `src`.
-// The package ships `src` and its `tsconfig.json`, so tsx resolves the vendored-kernel path alias
-// at run time. A library consumer that imports `@launchwrighthq/qa` uses the compiled `dist`
-// instead; this launcher is only the CLI.
+// The `lw-qa` launcher. It runs the compiled bin in `dist`, so a project module that imports
+// `@launchwrighthq/qa/device` writes the registries that the bin reads. It registers the tsx loader
+// first, so an entry of `qa.extensions` can be a TypeScript file.
 import { register } from 'tsx/esm/api';
 
 register();
-await import(new URL('../src/bin/lw-qa.mts', import.meta.url).href);
+await import(new URL('../dist/bin/lw-qa.js', import.meta.url).href);

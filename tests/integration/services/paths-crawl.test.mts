@@ -1,5 +1,5 @@
-// The path crawl on real Chromium: a launch sheet over the root, a browser killed mid-run, and a
-// crawl signed in as a persona. The pages are synthetic and served from loopback.
+// The path crawl on real Chromium: a launch sheet over the root, a fixed app shell, a browser
+// killed mid-run, and a crawl signed in as a persona. The pages are synthetic and served from loopback.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createPathsCommand } from '../../../src/commands/qa-paths.mts';
 import type { QaSession, QaTarget } from '../../../src/drivers/target/contract.mts';
 import { createPlaywrightTarget } from '../../../src/drivers/target/playwright.mts';
-import { overlayProbeExpression } from '../../../src/services/overlays.mts';
+import { clearOverlays, overlayProbeExpression } from '../../../src/services/overlays.mts';
 import { buildCrawlPlan, controlsExpression, crawl, recordPath, targetsFrom } from '../../../src/services/paths.mts';
 import type { Leg } from '../../../src/services/types.mts';
 import { headlessShell, useBrowserCache } from '../../support/chromium.mts';
@@ -133,6 +133,69 @@ describe('crawl over a launch sheet', () => {
   });
 });
 
+/**
+ * A fixed full-screen app shell over a screen that the app keeps for a transition. The screen
+ * holds a shown button under the shell, so the shell covers a control outside itself.
+ */
+function shellPage(shell: { tag?: string; attrs?: string; inner: string }, screenAttrs = '', extra = ''): string {
+  const tag = shell.tag ?? 'div';
+  return `<!doctype html><html><head><meta charset="utf-8"><title>t</title></head><body>
+<section ${screenAttrs} style="position:absolute;inset:0;padding:40px"><button>Next episode</button></section>
+<${tag} id="shell" ${shell.attrs ?? ''} style="position:fixed;inset:0;background:#fff;z-index:5">${shell.inner}</${tag}>${extra}</body></html>`;
+}
+
+const SHELL_LINKS = '<nav><a href="/alpha">Alpha</a> <a href="/beta">Beta</a></nav>';
+
+async function probeOn(text: string, shell?: string): Promise<unknown> {
+  const baseUrl = await serve((_req, res) => page(res, text));
+  return withSession(baseUrl, async (session) => {
+    await session.navigate('/');
+    return (session.evaluate as (e: string) => Promise<unknown>).call(session, overlayProbeExpression(0, 'present', [], shell));
+  });
+}
+
+describe('overlay probe over a fixed app shell', () => {
+  it('takes a fixed shell with no landmark over a shown control for a layer', async () => {
+    expect(await probeOn(shellPage({ inner: SHELL_LINKS }))).toEqual({ kind: 'layer', name: 'Alpha Beta' });
+  });
+
+  it.each([
+    ['main inside the shell', { inner: `<main>${SHELL_LINKS}</main>` }],
+    ['role="main" inside the shell', { inner: `<div role="main">${SHELL_LINKS}</div>` }],
+    ['the shell is main', { tag: 'main', inner: SHELL_LINKS }],
+  ])('returns null for a shell page: %s', async (_label, shell) => {
+    expect(await probeOn(shellPage(shell))).toBeNull();
+  });
+
+  it.each([['inert'], ['aria-hidden="true"']])('ignores a control under the shell inside [%s]', async (attr) => {
+    expect(await probeOn(shellPage({ inner: SHELL_LINKS }, attr))).toBeNull();
+  });
+
+  it('never takes the qa.paths.shell match or an ancestor of it for an overlay', async () => {
+    expect(await probeOn(shellPage({ inner: SHELL_LINKS }), '#shell')).toBeNull();
+    expect(await probeOn(shellPage({ inner: SHELL_LINKS }), '#shell nav')).toBeNull();
+  });
+
+  it('fails with qa.paths.shell, naming the selector and the key, when qa.paths.shell is no valid selector', async () => {
+    const baseUrl = await serve((_req, res) => page(res, shellPage({ inner: SHELL_LINKS })));
+    const cleared = withSession(baseUrl, async (session) => {
+      await session.navigate('/');
+      await clearOverlays(session, { dismiss: [], overlayWaitMs: 0, shell: '#shell[' }, '/', () => undefined);
+    });
+    await expect(cleared).rejects.toMatchObject({ code: 'qa.paths.shell', message: expect.stringMatching(/^qa\.paths\.shell "#shell\[" is not a valid CSS selector: .+\. Fix the selector in qa\.paths\.shell\.$/) });
+  });
+
+  it('still finds a launch sheet over a shell that holds main', async () => {
+    const text = shellPage({ inner: `<main>${SHELL_LINKS}</main>` }, '', LAYER_SHEET);
+    const baseUrl = await serve((_req, res) => page(res, text));
+    const found = await withSession(baseUrl, async (session) => {
+      await session.navigate('/');
+      return (session.evaluate as (e: string) => Promise<unknown>).call(session, overlayProbeExpression(3000, 'present', [], '#shell'));
+    });
+    expect(found).toEqual({ kind: 'layer', name: 'Daily offer' });
+  });
+});
+
 async function project(pages: string[]): Promise<string> {
   const root = await tmpDir();
   const route = (p: string): string => (p === 'home' ? '/' : `/${p}`);
@@ -238,5 +301,26 @@ describe('lw qa paths crawl on Chromium', () => {
     expect(out[0]).toContain('1 path(s), 1 of 2 target route(s) reached as persona member');
     expect(out).toContain('  / -> "Account" -> /account');
     expect(out).toContain('leg desktop: dismiss (list) selector [data-sheet-close] on / over layer "Daily offer": cleared (2 times)');
+  });
+
+  it('passes qa.paths.shell to the overlay probe, so the crawl presses no Escape against the shell', async () => {
+    const root = await project(['home', 'alpha', 'beta']);
+    const baseUrl = await serve((_req, res, path) => {
+      if (path === '/') return page(res, shellPage({ inner: SHELL_LINKS }));
+      return page(res, html([['Home', '/']]));
+    });
+    const crawlWith = async (paths: Record<string, unknown>): Promise<{ out: string[]; err: string[] }> => {
+      const { out, err, opts } = io({ qa: { paths } });
+      const command = createPathsCommand({ clock: fakeClock(), targets: registryOf({ playwright: createPlaywrightTarget({ executablePath }) }), revision: () => ({ commit: 'c', dirty: false }) });
+      await command.run(['crawl', '--base', baseUrl], opts(root));
+      return { out, err };
+    };
+    const unset = await crawlWith({});
+    expect(unset.err.some((l) => l.startsWith('leg desktop: dismiss (auto) key Escape on / over layer "Alpha Beta": not cleared'))).toBe(true);
+    const set = await crawlWith({ shell: '#shell' });
+    expect([...set.out, ...set.err].some((l) => l.includes('dismiss'))).toBe(false);
+    expect(set.err).toEqual([]);
+    expect(set.out).toContain('  / -> "Alpha" -> /alpha');
+    expect(set.out).toContain('  / -> "Beta" -> /beta');
   });
 });
